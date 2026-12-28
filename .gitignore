@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Personal data: never in the repository
+*.s3db
+*.bsm

@@ -1,0 +1,3 @@
+* text=auto
+# The old high scores, not a program: GitHub takes this suffix for a language
+*.sco linguist-detectable=false
