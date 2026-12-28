@@ -3,7 +3,6 @@
 import random
 import sys
 import unittest
-from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -20,38 +19,51 @@ from battleships.rules import (  # noqa: E402
     cell,
     placements,
     random_fleet,
+    ship_at,
 )
 
 
-def enumerate_fleets(knowledge):
-    """Every fleet that agrees with the shots, one by one, straight from the rules."""
+def enumerate_fleets(knowledge, styles=None):
+    """Every fleet that agrees with the shots, one by one, straight from the rules.
+
+    With styles, each fleet weighs what they give it; their probabilities are returned too.
+    """
+    numbers = Engine(0).tables.number
+
+    def factor(ship):
+        return styles.factor[:, numbers[ship]] if styles else np.ones(1)
+
     sunk = dict(knowledge.sunk)
+    belief = styles.prior / styles.total if styles else np.ones(1)
+    for ship in sunk.values():
+        belief = belief * factor(ship)
     afloat = [number for number in range(len(FLEET)) if number not in sunk]
     banned = set(knowledge.misses).union(*(around(ship) for ship in sunk.values()))
     places = [
         [
-            (ship, around(ship))
+            (ship, around(ship), factor(ship))
             for ship in placements(FLEET[number])
             if banned.isdisjoint(ship) and not ship <= knowledge.hits
         ]
         for number in afloat
     ]
-    seen, count = Counter(), 0
+    seen, count, total = np.zeros(CELLS), 0, np.zeros(len(belief))
 
-    def go(step, used, near):
-        nonlocal count
+    def go(step, used, near, weight):
+        nonlocal count, total
         if step == len(places):
             if knowledge.hits <= used:
                 count += 1
-                seen.update(used)
+                total += weight
+                seen[list(used)] += weight.sum()
             return
-        for ship, halo in places[step]:
+        for ship, halo, more in places[step]:
             if near.isdisjoint(ship):
-                go(step + 1, used | ship, near | halo)
+                go(step + 1, used | ship, near | halo, weight * more)
 
-    go(0, frozenset(), frozenset())
+    go(0, frozenset(), frozenset(), belief)
     twins = [FLEET[number] for number in afloat].count("Destroyer") == 2
-    return np.array([seen[index] / count for index in range(CELLS)]), count / (2 if twins else 1)
+    return seen / total.sum(), count / (2 if twins else 1), total / total.sum()
 
 
 def positions(ships_left, seed, shots):
@@ -80,7 +92,7 @@ class Probabilities(unittest.TestCase):
         for ships, seed, shots in self.CASES:
             with self.subTest(ships=ships):
                 knowledge = positions(ships, seed, shots).knowledge()
-                expected, count = enumerate_fleets(knowledge)
+                expected, count, _ = enumerate_fleets(knowledge)
                 analysis = Engine(0, Tuning(fleets=3_000_000)).analyse(knowledge)
                 self.assertTrue(analysis.exact)
                 self.assertAlmostEqual(analysis.count, count)
@@ -90,12 +102,36 @@ class Probabilities(unittest.TestCase):
         for ships, seed, shots in self.CASES[2:]:
             with self.subTest(ships=ships):
                 knowledge = positions(ships, seed, shots).knowledge()
-                expected, count = enumerate_fleets(knowledge)
+                expected, count, _ = enumerate_fleets(knowledge)
                 runs = [Engine(n, Tuning(fleets=60)).analyse(knowledge) for n in range(60)]
                 mean = np.mean([run.probability for run in runs], axis=0)
                 np.testing.assert_allclose(mean, expected, atol=0.03)
                 average = np.mean([run.count for run in runs])
                 self.assertAlmostEqual(average / count, 1, delta=0.08)
+
+    def test_habits_when_all_fleets_are_listed(self):
+        for ships, seed, shots in self.CASES:
+            with self.subTest(ships=ships):
+                knowledge = positions(ships, seed, shots).knowledge()
+                engine = Engine(0, Tuning(fleets=3_000_000, habits=True))
+                expected, count, styles = enumerate_fleets(knowledge, engine.styles)
+                analysis = engine.analyse(knowledge)
+                self.assertTrue(analysis.exact)
+                self.assertAlmostEqual(analysis.count, count)
+                np.testing.assert_allclose(analysis.probability, expected, atol=1e-9)
+                np.testing.assert_allclose([share for _, share in analysis.habits], styles, atol=1e-9)
+
+    def test_sample_with_habits_is_not_biased(self):
+        for ships, seed, shots in (self.CASES[1], self.CASES[2], self.CASES[5]):
+            with self.subTest(ships=ships):
+                knowledge = positions(ships, seed, shots).knowledge()
+                expected, count, styles = enumerate_fleets(knowledge, Engine(0, Tuning(habits=True)).styles)
+                runs = [Engine(n, Tuning(fleets=200, habits=True)).analyse(knowledge) for n in range(40)]
+                self.assertFalse(any(run.exact for run in runs))
+                np.testing.assert_allclose(np.mean([run.probability for run in runs], axis=0), expected, atol=0.03)
+                found = np.mean([[share for _, share in run.habits] for run in runs], axis=0)
+                np.testing.assert_allclose(found, styles, atol=0.03)
+                self.assertAlmostEqual(np.mean([run.count for run in runs]) / count, 1, delta=0.08)
 
     def test_first_volley_follows_the_symmetries_of_the_sea(self):
         analysis = Engine(3).analyse(Knowledge())
@@ -153,7 +189,43 @@ class Volleys(unittest.TestCase):
             self.assertEqual(
                 Engine(7).volley(first.knowledge(), 24), Engine(7).volley(second.knowledge(), 24)
             )
+            guess = Tuning(fleets=1000, habits=True)
+            self.assertEqual(
+                Engine(7, guess).volley(first.knowledge(), 24), Engine(7, guess).volley(second.knowledge(), 24)
+            )
             found += 1
+
+
+class Habits(unittest.TestCase):
+    EDGES = ((2, 0, 0), (0, 9, 1), (10, 19, 0), (4, 19, 0), (19, 5, 1), (18, 19, 0))  # x, y, quarter turns
+
+    def after(self, places, sunk):
+        """What is thought once the first ships are sunk, with some water around the middle."""
+        sea = Sea([ship_at(kind, *place) for kind, place in zip(FLEET, places)])
+        sea.shots |= {cell(x, y) for x in range(5, 16, 5) for y in range(5, 16, 5)}
+        for ship in sea.fleet[:sunk]:
+            sea.shots |= ship
+        knowledge = sea.knowledge()
+        return [Engine(1, Tuning(fleets=2000, habits=habits)).analyse(knowledge) for habits in (False, True)]
+
+    def test_edges_are_guessed(self):
+        border = [index for index in range(CELLS) if {0, 19} & {*divmod(index, 20)}]
+        before, after = self.after(self.EDGES, 4)
+        self.assertEqual((before.habits, before.suspicion), ((), None))
+        self.assertEqual(after.suspicion[0], "near the edges")
+        self.assertGreater(after.probability[border].sum(), 1.5 * before.probability[border].sum())
+
+    def test_nothing_is_suspected_at_first(self):
+        analysis = Engine(1, Tuning(fleets=2000, habits=True)).analyse(Knowledge())
+        self.assertIsNone(analysis.suspicion)
+        self.assertAlmostEqual(dict(analysis.habits)["at random"], 0.5, delta=0.05)
+        self.assertAlmostEqual(sum(share for _, share in analysis.habits), 1)
+
+    def test_every_habit_leaves_room_for_a_fleet(self):
+        styles = Engine(1, Tuning(habits=True)).styles
+        self.assertEqual(len(styles.names), 25)
+        self.assertAlmostEqual(styles.prior.sum(), 1)
+        self.assertTrue((styles.total > 0).all())
 
 
 class OwnShips(unittest.TestCase):
@@ -175,7 +247,8 @@ class OwnShips(unittest.TestCase):
 class Games(unittest.TestCase):
     def finish(self, seeds):
         for seed in seeds:
-            sea, engine, volleys = Sea(random_fleet(random.Random(seed))), Engine(seed), 0
+            sea, volleys = Sea(random_fleet(random.Random(seed))), 0
+            engine = Engine(seed, Tuning(habits=seed % 2 == 0))
             while sea.afloat:
                 for index in engine.volley(sea.knowledge(), 24):
                     sea.receive(index)

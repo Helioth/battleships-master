@@ -33,8 +33,8 @@ Each side hides six ships in a sea of 20 × 20 cells:
 | Name | the one of your scores and statistics | asked before the first battle |
 | Theme | Follow system, Light, Dark | Follow system |
 | Sound of the shots | on, off | on |
-| Engine of the computer | 2.0 or 1.22, see [ENGINE.md](ENGINE.md) | 2.0 |
-| Show what the computer thinks | on, off: its probabilities, on your sea (engine 2.0) | off |
+| Engine of the computer | 2.1 or 1.22, see [ENGINE.md](ENGINE.md) | 2.1 |
+| Show what the computer thinks | on, off: its probabilities on your sea, and the habit that it suspects (engine 2.1) | off |
 | Who starts the next game | you, the computer | you |
 | Time per shot | 0 (at once) to 9 (slow) | 1 |
 | Show my ships during the battle | on, off | on |
@@ -69,7 +69,7 @@ Only a battle that you win without help has a score, as in the first versions. I
 
 Every battle is stored under the name of the player, asked before the first one and changed in the preferences: won, lost, or given up, which counts as lost. The “Players” tab shows for each player the battles, the share won, the scores, the accuracy and the results against each engine.
 
-**The rating** compares a player with the engines, on their scale: 1115 for engine 2.0, 950 for engine 1.22 (see [ENGINE.md](ENGINE.md)).
+**The rating** compares a player with the engines, on their scale: 1100 for engine 2.1, 950 for engine 1.22 (see [ENGINE.md](ENGINE.md)).
 
 - It is the level that best explains the last 50 battles. Beating the stronger engine is worth more.
 - The side that starts has an advantage: between equal engines it won 67.5 % ± 1.5 of 1,000 battles, which is worth about 125 points. The rating takes it into account.

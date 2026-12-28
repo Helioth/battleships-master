@@ -63,6 +63,7 @@ class Seen:
 
     knowledge: object
     chances: None = None
+    suspicion: None = None
 
 
 class EngineV1:

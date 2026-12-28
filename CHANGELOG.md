@@ -2,6 +2,12 @@
 
 The engine that chooses the shots of the computer has its own history: [docs/ENGINE_HISTORY.md](docs/ENGINE_HISTORY.md).
 
+## Version 2.1.0 — December 2026
+
+- **The computer guesses your habits.** The new engine 2.1 no longer supposes that ships are placed at random. During a battle, it notices whether they are near the edges, along one side, in one part of the sea… and fires accordingly. It only uses the battle in progress: it remembers nothing from the previous ones.
+- It replaces engine 2.0 in the preferences. The battles and the scores of engine 2.0 are kept, and a battle in progress goes on against it.
+- “Show what the computer thinks” also tells the habit that it suspects.
+
 ## Version 2.0.0 — December 2026
 
 The Turbo Pascal version, ported to Python for Linux by Claude, with the same score and the same high scores. It also draws on the plans of the unfinished VB.NET version (two seas side by side, ships that turn, probabilities, scores in a database). Everything is now in English.

@@ -13,6 +13,9 @@ everywhere would have been announced as sunk.
 2. In a sample, each ship is then put back in turn in *all* the places that the others leave
    it (Gibbs sweep). Counting all those places, not only the one drawn, removes most of the
    noise of the sample.
+   With ``Tuning.habits``, the fleets are not all supposed as likely as each other: people have
+   habits (``habits.py``). A fleet is then drawn with the habit that placed it, and the shots tell
+   both where the ships are and which habit is likely.
 3. A volley is fired in one go, without seeing the result of its first shots. The shots are
    therefore chosen together (``choose``): each one is the most valuable *given the
    previous ones*, fleet by fleet. Finding a new ship and finishing a wounded one are both
@@ -24,7 +27,8 @@ from functools import lru_cache
 
 import numpy as np
 
-from .rules import CELLS, FLEET, SHAPES, around, placements, random_fleet
+from .habits import AT_RANDOM, FOLLOW, habits
+from .rules import CELLS, FLEET, SHAPES, Knowledge, around, placements, random_fleet
 
 KINDS = tuple(SHAPES)
 
@@ -38,6 +42,7 @@ class Tuning:
     discovery: float = 6.0  # first hit on a ship
     sinking: float = 2.0  # last hit on a ship
     approach: float = 0.5  # share of it kept by each hit further from the last
+    habits: bool = False  # supposes that the fleet may have been placed with a habit
 
 
 class _Tables:
@@ -64,6 +69,11 @@ class _Tables:
                 self.cells[number, : len(ship)] = sorted(ship)
                 self.real[number] = True
         self.length = (self.cells < CELLS).sum(axis=1)
+        self.number = {
+            ship: number
+            for kind in KINDS
+            for number, ship in enumerate(lists[kind], self.words[kind].start * 64)
+        }
         touching = np.zeros((self.total, self.total), bool)
         for part in self.cells.T:
             touching |= halo[:, part]
@@ -82,7 +92,7 @@ _NTH = np.zeros((256, 8), np.uint8)
 for _value in range(256):
     for _n, _bit in enumerate(bit for bit in range(8) if _value >> bit & 1):
         _NTH[_value, _n] = _bit
-_BITS = np.unpackbits(np.arange(256, dtype=np.uint8)[:, None], axis=1, bitorder="little")
+_BITS = np.unpackbits(np.arange(256, dtype=np.uint8)[:, None], axis=1, bitorder="little").astype(float)
 
 
 def _popcount(words):
@@ -109,10 +119,48 @@ def _nth(words, number, rank):
     return word * 64 + octet * 8 + _NTH[octets[rows, octet], rank]
 
 
+class _Styles:
+    """The ways to place a fleet that are supposed: at random (number 0), or with a habit.
+
+    A style makes a place more or less likely than chance does: ``liked`` times for those that it
+    prefers, ``other`` times for the rest. Two values per kind of ship are enough, so that the places
+    can still be counted as bits.
+    """
+
+    def __init__(self, tables):
+        found = habits(tables.cells)
+        self.names = ("at random", *(habit.name for habit in found))
+        likes = np.array([np.zeros(tables.total, bool), *(habit.places & tables.real for habit in found)])
+        self.bits = _pack(likes)
+        self.liked, self.other = np.ones((2, len(likes), len(FLEET)))
+        self.factor = np.ones((len(likes), tables.total))  # the same for each placement
+        for number, kind in enumerate(FLEET):
+            part = slice(tables.words[kind].start * 64, tables.words[kind].stop * 64)
+            share = likes[:, part].sum(axis=1) / tables.real[part].sum()
+            some = (share > 0) & (share < 1)
+            self.liked[some, number] = FOLLOW / share[some]
+            self.other[some, number] = (1 - FOLLOW) / (1 - share[some])
+            self.factor[:, part] = np.where(
+                likes[:, part], self.liked[:, number, None], self.other[:, number, None]
+            )
+        shares = np.array([habit.share for habit in found])
+        self.prior = np.append(AT_RANDOM, (1 - AT_RANDOM) * shares / shares.sum())
+        # A style that crowds the ships has fewer legal fleets. What each of them weighs, all counted:
+        self.total = np.ones(len(self.names))
+
+    def factors(self, fleets):
+        """How many times more likely than at random each style makes each fleet: [fleet, style]."""
+        result = np.ones((len(fleets), len(self.names)))
+        for ship in fleets.T:
+            result *= self.factor[:, ship].T
+        return result
+
+
 @dataclass
 class _Step:
     """The places of one ship, sorted by the hits that they would explain."""
 
+    number: int
     words: slice
     found: np.ndarray
     sets: np.ndarray
@@ -121,6 +169,17 @@ class _Step:
 @lru_cache(maxsize=2)
 def _tables(rotation):
     return _Tables(rotation)
+
+
+@lru_cache(maxsize=2)
+def _styles(rotation):
+    styles = _Styles(_tables(rotation))
+    # Always the same draws, so that the engine is the same at each start
+    counter = Engine(0, Tuning(fleets=30_000), rotation)
+    steps, explains, everything = counter._steps(Knowledge())
+    _, weight, style, _ = counter._fleets(steps, explains, everything, styles, styles.total)
+    styles.total = np.bincount(style, weight, len(styles.names))
+    return styles
 
 
 @dataclass
@@ -134,11 +193,21 @@ class Analysis:
     weight: np.ndarray  # share of each of these fleets, the sum is 1
     fired: np.ndarray
     ships: tuple  # numbers of the ships afloat
+    habits: tuple = ()  # (name, probability) of each way to place a fleet, if they were supposed
 
     @property
     def chances(self):
         """The probabilities worth showing: those of the cells not fired at yet."""
         return self.probability * ~self.fired
+
+    @property
+    def suspicion(self):
+        """The habit of the player and its probability, once it is more likely than not. Or None."""
+        chances = {}
+        for name, chance in self.habits[1:]:
+            chances[name] = chances.get(name, 0) + chance
+        name = max(chances, key=chances.get, default=None)
+        return (name, chances[name]) if name and chances[name] > 0.5 else None
 
 
 def _groups(hits):
@@ -182,17 +251,66 @@ class Engine:
         self.rng = rng if isinstance(rng, np.random.Generator) else np.random.default_rng(rng)
         self.tuning = tuning
         self.tables = _tables(rotation)
+        self.styles = _styles(rotation) if tuning.habits else None
         self.turn = 0  # as engine 1.22, which counts its volleys; not used here
 
     # ------------------------------------------------------------------ probabilities
 
     def analyse(self, knowledge):
-        tables = self.tables
-        sunk = {number for number, _ in knowledge.sunk}
-        ships = tuple(number for number in range(len(FLEET)) if number not in sunk)
+        tables, styles = self.tables, self.styles
+        steps, explains, everything = self._steps(knowledge)
+        ships = tuple(step.number for step in steps)
+        fleets, weight, _, exact = self._fleets(steps, explains, everything, only_all=bool(styles))
+        opinion = ()
+        if styles:
+            # What each style says of the ships sunk; those afloat are judged fleet by fleet.
+            belief = styles.prior / styles.total
+            for _, ship in knowledge.sunk:
+                belief = belief * styles.factor[:, tables.number[ship]]
+        if exact:
+            count = float(weight.sum())
+            if styles and count:
+                share = styles.factors(fleets) * belief
+                weight = weight * share.sum(axis=1)
+                opinion = share.sum(axis=0) / share.sum()
+        elif styles:
+            fleets, weight, style, _ = self._fleets(steps, explains, everything, styles, belief)
+            count = float((weight / (styles.factors(fleets) @ belief)).sum())
+        else:
+            count = float(weight.sum())
+        if not len(weight):
+            raise ValueError("no fleet agrees with these shots")
+        twins = sum(FLEET[number] == "Destroyer" for number in ships) == 2
+        weight = weight / weight.sum()
+        if exact:
+            probability = np.bincount(
+                tables.cells[fleets].ravel(),
+                np.repeat(weight, fleets.shape[1] * tables.cells.shape[1]),
+                CELLS + 1,
+            )[:CELLS]
+        elif styles:
+            fleets, weight, probability, opinion = self._sweep(
+                steps, explains, everything, fleets, weight, style, belief
+            )
+        else:
+            fleets, weight, probability, _ = self._sweep(steps, explains, everything, fleets, weight)
         fired = np.zeros(CELLS, bool)
         fired[list(knowledge.fired)] = True
+        return Analysis(
+            probability=np.clip(probability, 0, 1),
+            exact=exact,
+            count=count / 2 if twins else count,
+            cells=tables.cells[fleets],
+            weight=weight,
+            fired=fired,
+            ships=ships,
+            habits=tuple(zip(styles.names, map(float, opinion))) if styles else (),
+        )
 
+    def _steps(self, knowledge):
+        """For each ship afloat, the hits that it can explain, and by which placements."""
+        tables = self.tables
+        sunk = {number for number, _ in knowledge.sunk}
         empty = np.zeros(CELLS + 1, bool)
         empty[list(knowledge.misses)] = True
         for _, ship in knowledge.sunk:
@@ -210,39 +328,15 @@ class Engine:
         explains = np.zeros(tables.total, np.int64)
         for bit, group in enumerate(groups):
             explains |= (tables.cells == group[0]).any(axis=1).astype(np.int64) << bit
-        everything = (1 << len(groups)) - 1
-
-        # For each ship afloat: the hits that it can explain, and by which placements.
         steps = []
-        for number in ships:
-            words = tables.words[FLEET[number]]
-            part = slice(words.start * 64, words.stop * 64)
-            found = np.unique(explains[part][possible[part]])
-            sets = _pack(possible[part] & (explains[part] == found[:, None]))
-            steps.append(_Step(words, found, sets))
-        fleets, weight, exact = self._fleets(steps, explains, everything)
-        if not len(weight):
-            raise ValueError("no fleet agrees with these shots")
-        count = float(weight.sum())
-        twins = sum(FLEET[number] == "Destroyer" for number in ships) == 2
-        weight = weight / count
-        if exact:
-            probability = np.bincount(
-                tables.cells[fleets].ravel(),
-                np.repeat(weight, fleets.shape[1] * tables.cells.shape[1]),
-                CELLS + 1,
-            )[:CELLS]
-        else:
-            fleets, weight, probability = self._sweep(steps, explains, everything, fleets, weight)
-        return Analysis(
-            probability=np.clip(probability, 0, 1),
-            exact=exact,
-            count=count / 2 if twins else count,
-            cells=tables.cells[fleets],
-            weight=weight,
-            fired=fired,
-            ships=ships,
-        )
+        for number in range(len(FLEET)):
+            if number not in sunk:
+                words = tables.words[FLEET[number]]
+                part = slice(words.start * 64, words.stop * 64)
+                found = np.unique(explains[part][possible[part]])
+                sets = _pack(possible[part] & (explains[part] == found[:, None]))
+                steps.append(_Step(number, words, found, sets))
+        return steps, explains, (1 << len(groups)) - 1
 
     def _free(self, step, fleets, skip=None):
         """Places left to a ship by the others, as bits."""
@@ -253,77 +347,106 @@ class Engine:
                 free = row if free is None else np.bitwise_and(free, row, out=free)
         return free
 
-    def _fleets(self, steps, explains, everything):
-        """Fleets that agree with the shots: all of them, or a weighted sample."""
+    def _fleets(self, steps, explains, everything, styles=None, belief=None, only_all=False):
+        """Fleets that agree with the shots: all of them, or a weighted sample.
+
+        Returns the fleets, their weights, their styles, and whether they are all there. With styles,
+        a fleet is drawn with the style that placed it; ``belief`` is the weight of each style.
+        ``only_all``: gives up as soon as they are too many to be listed.
+        """
         limit = self.tuning.fleets
-        tallies = [
-            list(zip(step.found.tolist(), _popcount(step.sets).sum(axis=1).tolist()))
-            for step in steps
-        ]
+        weight = np.ones(1) if styles is None else belief
+        count = len(weight)
+        style = np.arange(count)
+        tallies = []  # for each ship: the hits explained, and the weight of the places that do, per style
+        for step in steps:
+            if styles is None:
+                mass = _popcount(step.sets).sum(axis=1)[:, None].astype(float)
+            else:
+                every = _popcount(step.sets).sum(axis=1)[:, None]
+                liked = _popcount(step.sets[:, None] & styles.bits[None, :, step.words]).sum(axis=2)
+                mass = liked * styles.liked[:, step.number] + (every - liked) * styles.other[:, step.number]
+            tallies.append(list(zip(step.found.tolist(), mass)))
 
         @lru_cache(maxsize=None)
         def ways(number, left):
-            """About how many ways the ships from this one on can explain the hits left."""
+            """About how many ways the ships from this one on can explain the hits left, per style."""
             if number == len(steps):
-                return float(left == 0)
-            return sum(
-                size * ways(number + 1, left & ~value)
-                for value, size in tallies[number]
-                if value & ~left == 0
-            )
+                return np.full(count, float(left == 0))
+            total = np.zeros(count)
+            for value, size in tallies[number]:
+                if value & ~left == 0:
+                    total = total + size * ways(number + 1, left & ~value)
+            return total
 
-        fleets = np.zeros((1, 0), np.int64)
-        weight = np.ones(1)
-        left = np.full(1, everything)
+        fleets = np.zeros((len(weight), 0), np.int64)
+        left = np.full(len(weight), everything)
         exact = True
         for number, step in enumerate(steps):
             free = self._free(step, fleets)
             if free is None:
-                free = np.full((1, step.sets.shape[1]), ~np.uint64(0))
+                free = np.full((len(fleets), step.sets.shape[1]), ~np.uint64(0))
+            # With styles, the places that they prefer are counted apart from the others.
+            if styles is None:
+                parts, rate = [free], np.ones((len(fleets), 1))
+            else:
+                likes = styles.bits[style, step.words]
+                parts = [free & likes, free & ~likes]
+                rate = np.column_stack((styles.liked[style, step.number], styles.other[style, step.number]))
             states, state = np.unique(left, return_inverse=True)
             # One column for each set of hits that the ship may explain
-            sizes = np.zeros((len(fleets), len(step.found)), np.int64)
-            promise = np.zeros((len(states), len(step.found)))
-            for column, value in enumerate(step.found.tolist()):
+            found = step.found.tolist()
+            promise = np.zeros((len(states), count, len(found)))
+            for column, value in enumerate(found):
                 for row, hits in enumerate(states.tolist()):
                     if value & ~hits == 0:
-                        promise[row, column] = ways(number + 1, hits & ~value)
-                rows = np.flatnonzero(promise[state, column])
-                sizes[rows, column] = _popcount(free[rows] & step.sets[column]).sum(axis=1)
-            children = int(sizes.sum())
+                        promise[row, :, column] = ways(number + 1, hits & ~value)
+            promise = promise[state, style]
+            sizes = np.zeros((len(fleets), len(found), len(parts)), np.int64)
+            for column in range(len(found)):
+                rows = np.flatnonzero(promise[:, column])
+                for part, places in enumerate(parts):
+                    sizes[rows, column, part] = _popcount(places[rows] & step.sets[column]).sum(axis=1)
+            shape, flat = sizes.shape, sizes.ravel()
+            children = int(flat.sum())
             if children <= limit:
-                pairs = np.repeat(np.arange(sizes.size), sizes.ravel())
-                rank = np.arange(children) - np.repeat(
-                    np.cumsum(sizes.ravel()) - sizes.ravel(), sizes.ravel()
-                )
-                parent, column = np.divmod(pairs, len(step.found))
-                weight = weight[parent]
+                pairs = np.repeat(np.arange(flat.size), flat)
+                rank = np.arange(children) - np.repeat(np.cumsum(flat) - flat, flat)
+                parent, column, part = np.unravel_index(pairs, shape)
+                weight = weight[parent] * rate[parent, part]
+            elif only_all:
+                return fleets, weight, style, False
             else:
                 exact = False
-                unit = (promise[state] * weight[:, None]).ravel()  # one child of each pair
-                ends = np.cumsum(unit * sizes.ravel())
+                unit = (promise[:, :, None] * rate[:, None] * weight[:, None, None]).ravel()  # one child
+                ends = np.cumsum(unit * flat)
                 slot = ends[-1] / limit
                 ticks = (np.arange(limit) + self.rng.random()) * slot
                 pairs = np.searchsorted(ends, ticks, "right")
-                pairs = np.minimum(pairs, np.flatnonzero(unit * sizes.ravel())[-1])
-                size = sizes.ravel()[pairs]
+                pairs = np.minimum(pairs, np.flatnonzero(unit * flat)[-1])
+                size = flat[pairs]
                 rank = (ticks - ends[pairs]) / unit[pairs] + size
                 rank = np.clip(rank.astype(np.int64), 0, size - 1)
-                parent, column = np.divmod(pairs, len(step.found))
-                weight = slot / promise[state[parent], column]
+                parent, column, part = np.unravel_index(pairs, shape)
+                weight = slot / promise[parent, column]
             if not len(parent):
-                return fleets[:0], weight[:0], exact
-            words = free[parent] & step.sets[column]
+                return fleets[:0], weight[:0], style[:0], exact
+            words = np.stack(parts)[part, parent] & step.sets[column]
             child = step.words.start * 64 + _nth(words, _popcount(words), rank)
             fleets = np.column_stack((fleets[parent], child))
             left = left[parent] & ~explains[child]
-        return fleets, weight, exact
+            style = style[parent]
+        return fleets, weight, style, exact
 
-    def _sweep(self, steps, explains, everything, fleets, weight):
-        """Moves each ship in turn, and counts every place it could have taken."""
-        tables = self.tables
+    def _sweep(self, steps, explains, everything, fleets, weight, style=None, belief=None):
+        """Moves each ship in turn, and counts every place it could have taken.
+
+        With styles, that of each fleet is then drawn again, from the places of its ships.
+        """
+        tables, styles = self.tables, self.styles
         fleets = fleets.copy()
         places = np.zeros(tables.total)
+        opinion = 0
         kept = []
         for _ in range(self.tuning.sweeps):
             for number, step in enumerate(steps):
@@ -335,19 +458,44 @@ class Engine:
                     if other != number:
                         others |= explains[fleets[:, other]]
                 free &= step.sets[np.searchsorted(step.found, everything & ~others)]
-                bits = _popcount(free)
-                size = bits.sum(axis=1)
-                # Weighted count of each bit, one byte of the sets at a time
+                start = step.words.start * 64
+                if style is None:
+                    parts, rates = [free], [1.0]
+                else:
+                    likes = styles.bits[style, step.words]
+                    parts = [free & likes, free & ~likes]
+                    rates = [styles.liked[style, step.number], styles.other[style, step.number]]
+                bits = [_popcount(part) for part in parts]
+                sizes = [part.sum(axis=1) for part in bits]
+                whole = sum(size * rate for size, rate in zip(sizes, rates))
+                # Weighted count of each bit, one byte of the sets at a time, and one style at a time
                 octets = free.view(np.uint8)
                 columns = octets.shape[1]
-                share = np.repeat(weight / size, columns)
-                tally = np.bincount(
-                    (octets + np.arange(columns, dtype=np.int32) * 256).ravel(), share, columns * 256
-                )
-                start = step.words.start * 64
-                places[start : start + columns * 8] += (tally.reshape(columns, 256) @ _BITS).ravel()
-                rank = (self.rng.random(len(fleets)) * size).astype(np.int64)
-                fleets[:, number] = start + _nth(free, bits, rank)
+                key = octets + np.arange(columns, dtype=np.int32) * 256
+                if style is not None:
+                    key += style[:, None].astype(np.int32) * (columns * 256)
+                rows = 1 if style is None else len(belief)
+                tally = np.bincount(key.ravel(), np.repeat(weight / whole, columns), rows * columns * 256)
+                tally = (tally.reshape(rows, columns, 256) @ _BITS).reshape(rows, columns * 8)
+                if style is not None:
+                    tally = tally * styles.factor[:, start : start + columns * 8]
+                places[start : start + columns * 8] += tally.sum(axis=0)
+                draw = self.rng.random(len(fleets)) * whole
+                if style is not None:
+                    first = sizes[0] * rates[0]
+                    second = (draw >= first) & (sizes[1] > 0) | (sizes[0] == 0)
+                    draw = np.where(second, (draw - first) / rates[1], draw / rates[0])
+                    free = np.where(second[:, None], parts[1], parts[0])
+                    bits = [np.where(second[:, None], bits[1], bits[0])]
+                    sizes = [np.where(second, sizes[1], sizes[0])]
+                rank = np.clip(draw.astype(np.int64), 0, sizes[0] - 1)
+                fleets[:, number] = start + _nth(free, bits[0], rank)
+            if style is not None:
+                share = styles.factors(fleets) * belief
+                ends = np.cumsum(share, axis=1)
+                opinion = opinion + weight @ (share / ends[:, -1:])
+                draw = self.rng.random(len(fleets)) * ends[:, -1]
+                style = np.minimum((ends <= draw[:, None]).sum(axis=1), len(belief) - 1)
             kept.append(fleets.copy())
         probability = np.bincount(
             tables.cells.ravel(), np.repeat(places, tables.cells.shape[1]), CELLS + 1
@@ -356,6 +504,7 @@ class Engine:
             np.concatenate(kept),
             np.tile(weight, len(kept)) / len(kept),
             probability / self.tuning.sweeps,
+            opinion / self.tuning.sweeps,
         )
 
     # ------------------------------------------------------------------ volley

@@ -10,7 +10,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
 from . import VERSION, YEARS, update  # noqa: E402
-from .engines import ENGINES  # noqa: E402
+from .engines import OFFERED  # noqa: E402
 from .rules import FLEET, SHAPES  # noqa: E402
 from .sea_view import FleetView  # noqa: E402
 
@@ -150,7 +150,7 @@ def show_help(parent):
 # Title: (file, what is written above it)
 HISTORIES = {
     "Game history": (update.HISTORIES[0], f"Installed version: {VERSION}"),
-    "Engine history": (update.HISTORIES[1], f"Engines of this version: {' and '.join(ENGINES)}"),
+    "Engine history": (update.HISTORIES[1], f"Engines of this version: {' and '.join(OFFERED)}"),
 }
 
 

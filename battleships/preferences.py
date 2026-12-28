@@ -6,7 +6,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
 from .appearance import THEMES  # noqa: E402
-from .engines import DEFAULT, ENGINES  # noqa: E402
+from .engines import DEFAULT, OFFERED  # noqa: E402
 from .exchange import NAME_LENGTH  # noqa: E402
 from .game import COMPUTER, PLAYER  # noqa: E402
 
@@ -42,8 +42,8 @@ class Preferences(Gtk.Dialog):
         self._engines()
         self._switch(
             "analysis",
-            "Show what the computer thinks (engine 2.0)",
-            "During a battle, your sea turns red where it expects a ship.",
+            f"Show what the computer thinks (engine {DEFAULT})",
+            "During a battle, your sea turns red where it expects a ship, and it tells the habit that it suspects.",
         )
         self._heading("Battle")
         self._list("first", "Who starts the next game", {PLAYER: "You", COMPUTER: "The computer"})
@@ -90,7 +90,7 @@ class Preferences(Gtk.Dialog):
     def _engines(self):
         self.engines = {}
         first = None
-        for name, engine in ENGINES.items():
+        for name, engine in OFFERED.items():
             title = Gtk.Label(xalign=0, wrap=True, max_width_chars=58, margin_start=4)
             default = " (default)" if name == DEFAULT else ""
             title.set_markup(
@@ -116,4 +116,4 @@ class Preferences(Gtk.Dialog):
 
     def _refresh(self):
         """Only the engine that works out probabilities can show them."""
-        self.widgets["analysis"].set_sensitive(self.settings["engine"] == "2.0")
+        self.widgets["analysis"].set_sensitive(self.settings["engine"] == DEFAULT)

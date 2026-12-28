@@ -2,6 +2,18 @@
 
 The engine is the part of the game that chooses the shots of the computer. A “volley” is all the shots of one turn. It has its own version number, which is also the one written beside each score. How the current one works, and what the rating means: [ENGINE.md](ENGINE.md). History of the game itself: [CHANGELOG.md](../CHANGELOG.md).
 
+## Engine 2.1 — December 2026
+
+**Rating: 1100** against opponents whose ships are placed at random, about the same as engine 2.0. Its progress is elsewhere: against people, who do not place their ships at random.
+
+- **It guesses the habits of the player.** Ships near the edges, along one side, in the corners, away from the edges, in one part of the sea, mostly in one direction: each habit makes some fleets more likely than others, and the shots tell which one is likely. Engine 2.0 counted all the fleets for the same.
+- **What it gains.** It wins 77 % ± 2 of the games against engine 2.0 with fleets near the edges, and 60 % ± 2 when each engine hides its own ships, as in the game.
+- **What it costs.** With fleets placed at random, it wins 47.5 % ± 1.8: it sometimes looks for a habit that is not there.
+- **Wounded ships are sunk sooner**, near the edges: 45 % of them last two turns or more after the first hit, instead of 62 %.
+- It remembers nothing from one battle to the next.
+
+Tried, and not kept: a higher priority to sinking wounded ships. They are sunk sooner, but the engine wins about 3 games fewer out of 100.
+
 ## Engine 2.0 — December 2026
 
 **Rating: 1115**, 165 more than engine 1.22 with the same rules. Reprogrammed from nothing by Claude: no special case is left. It wins 75 % of its games against engine 1.22, 72 % with the old rules, where ships are never turned.

@@ -45,8 +45,9 @@ class Simple:
 HIGHEST = Tuning(fleets=1000, sweeps=1, discovery=0, sinking=0)
 # Each player is made from a number for its draws and from the rules: ships turned or not.
 PLAYERS = {
-    "engine": lambda seed, turned: Engine(seed, rotation=turned),
-    "engine, ships at random": lambda seed, turned: Engine(seed, rotation=turned),
+    "engine": lambda seed, turned: Engine(seed, Tuning(habits=True), turned),
+    "engine, ships at random": lambda seed, turned: Engine(seed, Tuning(habits=True), turned),
+    "2.0": lambda seed, turned: Engine(seed, rotation=turned),
     "1.22": lambda seed, turned: EngineV1(seed, sides=4 if turned else 1),
     "highest": lambda seed, turned: Engine(seed, HIGHEST, rotation=turned),
     "simple": lambda seed, _turned: Simple(seed),
@@ -67,8 +68,9 @@ def pair(task):
     for swapped in (0, 1):
         order = names[::-1] if swapped else names
         seas = [Sea(fleet) for fleet in fleets]
-        if turned and "engine" in order:  # it hides its own ships
-            seas[order.index("engine")] = Sea(hidden_fleet(rng))
+        for side, name in enumerate(order):
+            if turned and name in ("engine", "2.0"):  # they hide their own ships
+                seas[side] = Sea(hidden_fleet(rng))
         players = [
             PLAYERS[name](4 * seed + 2 * swapped + side, turned)
             for side, name in enumerate(order)

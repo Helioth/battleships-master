@@ -6,7 +6,7 @@ logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
 
 python3 tests/test_engine.py Probabilities >"$logs/probabilities" 2>&1 & jobs=($!)
-python3 tests/test_engine.py Volleys OwnShips >"$logs/volleys" 2>&1 & jobs+=($!)
+python3 tests/test_engine.py Volleys Habits OwnShips >"$logs/volleys" 2>&1 & jobs+=($!)
 python3 tests/test_engine.py Games.test_whole_games_end >"$logs/games-1" 2>&1 & jobs+=($!)
 python3 tests/test_engine.py Games.test_other_games_end >"$logs/games-2" 2>&1 & jobs+=($!)
 python3 tests/test_rules_and_scores.py >"$logs/rules-and-scores" 2>&1 & jobs+=($!)

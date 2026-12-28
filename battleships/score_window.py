@@ -12,7 +12,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 from . import exchange  # noqa: E402
 from .database import OLD  # noqa: E402
-from .engines import ENGINES  # noqa: E402
+from .engines import OFFERED  # noqa: E402
 from .players import RECENT, SETTLED, counted, progress, rating, share, statistics  # noqa: E402
 from .scores import rating as words  # noqa: E402
 from .scores import statistics as distribution  # noqa: E402
@@ -264,7 +264,7 @@ class ScoresDialog(Gtk.Dialog):
         self.figures.show_all()
 
     def _notes(self, name, level, result):
-        levels = ", ".join(f"engine {engine} is worth {choice.rating}" for engine, choice in ENGINES.items())
+        levels = ", ".join(f"engine {engine} is worth {choice.rating}" for engine, choice in OFFERED.items())
         notes = [
             f"The rating compares you with the engines ({levels}). It is computed from your last "
             f"{RECENT} battles, and takes into account who started."
@@ -285,7 +285,7 @@ class ScoresDialog(Gtk.Dialog):
             return
         width, height = widget.get_allocated_width(), widget.get_allocated_height()
         ink = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
-        levels = [choice.rating for choice in ENGINES.values()]
+        levels = [choice.rating for choice in OFFERED.values()]
         low, high = min(*self.curve, *levels) - 30, max(*self.curve, *levels) + 30
         left, right = 40, width - 90
 
@@ -297,7 +297,7 @@ class ScoresDialog(Gtk.Dialog):
 
         context.set_font_size(10)
         context.set_line_width(1)
-        for name, choice in ENGINES.items():
+        for name, choice in OFFERED.items():
             _, y = place(0, choice.rating)
             context.set_source_rgba(ink.red, ink.green, ink.blue, 0.5)
             context.set_dash([3, 4])

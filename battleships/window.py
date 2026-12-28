@@ -18,7 +18,7 @@ from .appearance import THEMES, Appearance  # noqa: E402
 from . import exchange, unfinished  # noqa: E402
 from .database import Database  # noqa: E402
 from .engine import Engine  # noqa: E402
-from .engines import DEFAULT, ENGINES  # noqa: E402
+from .engines import DEFAULT, ENGINES, OFFERED  # noqa: E402
 from .game import COMPUTER, PLAYER, Game  # noqa: E402
 from .information import HISTORIES, ICON, AboutDialog, show_help, show_history  # noqa: E402
 from .players import rating as player_rating  # noqa: E402
@@ -47,7 +47,7 @@ STYLE = b"""
 """
 SEAS = {PLAYER: "Your sea", COMPUTER: "Enemy sea"}
 HIDDEN = Gdk.WindowState.ICONIFIED | Gdk.WindowState.WITHDRAWN
-CHOICES = {"theme": THEMES, "engine": ENGINES, "first": (PLAYER, COMPUTER)}
+CHOICES = {"theme": THEMES, "engine": OFFERED, "first": (PLAYER, COMPUTER)}
 
 def ship_names(numbers):
     """“Carrier”, “2 Destroyers and Corvette”…"""
@@ -276,6 +276,7 @@ class Window(Gtk.ApplicationWindow):
         self.game = None
         self.analysis = None  # work in progress of the computer, then its result
         self.chances = None
+        self.suspicion = None  # the habit that the computer suspects, and its probability
         self.stage = "placing"
         self.placed = [None] * len(FLEET)
         self.current = 0
@@ -445,7 +446,7 @@ class Window(Gtk.ApplicationWindow):
     def _think(self):
         """The computer thinks during the turn of the player: its sea does not change meanwhile."""
         game = self.game
-        self.chances = None
+        self.chances = self.suspicion = None
         self.analysis = self.thinker.submit(game.analyse)
         self.analysis.add_done_callback(
             lambda future: GLib.idle_add(self._thought, game, future, priority=GLib.PRIORITY_DEFAULT)
@@ -454,6 +455,7 @@ class Window(Gtk.ApplicationWindow):
     def _thought(self, game, future):
         if game is self.game and future is self.analysis and not future.exception():
             self.chances = future.result().chances
+            self.suspicion = future.result().suspicion
             self.refresh()
 
     def _next_turn(self):
@@ -507,7 +509,7 @@ class Window(Gtk.ApplicationWindow):
         self.refresh()
 
     def _advise(self):
-        """Engine 2.0 looks at the enemy sea, with what the player knows and nothing else."""
+        """The engine looks at the enemy sea, with what the player knows and nothing else."""
         self.advice = None
         if not self.helping:
             return
@@ -718,6 +720,9 @@ class Window(Gtk.ApplicationWindow):
             left = shots - len(self.aims)
             head = f"Place your shots: {left} of {shots} left" if left else f"Ready to fire: {shots} shots placed"
             news = news or "Click on the enemy sea. All the shots are fired together."
+            if self.settings["analysis"] and self.suspicion:
+                habit, chance = self.suspicion
+                news += f" It suspects that your ships are {habit} ({100 * chance:.0f}\u00a0%)."
             main, ready = "Fire! (F)", not left
             self.buttons["clear"].set_sensitive(bool(self.aims))
             self.buttons["help"].set_label("Hide likely cells" if self.helping else "Show likely cells")
