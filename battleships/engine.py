@@ -27,8 +27,8 @@ from functools import lru_cache
 
 import numpy as np
 
-from .habits import AT_RANDOM, FOLLOW, habits
-from .rules import CELLS, FLEET, SHAPES, Knowledge, around, placements, random_fleet
+from .habits import AT_RANDOM, FOLLOW, ROOM, habits
+from .rules import CELLS, FLEET, SHAPES, SIZE, Knowledge, around, placements, random_fleet
 
 KINDS = tuple(SHAPES)
 
@@ -74,12 +74,19 @@ class _Tables:
             for kind in KINDS
             for number, ship in enumerate(lists[kind], self.words[kind].start * 64)
         }
-        touching = np.zeros((self.total, self.total), bool)
-        for part in self.cells.T:
-            touching |= halo[:, part]
         self.halo = halo
-        # apart[a], bit b: ships a and b can be in the same sea
-        self.apart = _pack(~touching)
+        # apart[room, a], bit b: ships a and b can be in the same sea, with this room between them,
+        # besides the free cell of the rules
+        self.apart = np.zeros((ROOM + 1, self.total, self.total // 64), np.uint64)
+        for room in range(ROOM + 1):
+            touching = np.zeros((self.total, self.total), bool)
+            for part in self.cells.T:
+                touching |= halo[:, part]
+            self.apart[room] = _pack(~touching)
+            # The cells around each cell of the halo
+            sea = np.pad(halo[:, :CELLS].reshape(-1, SIZE, SIZE), ((0, 0), (1, 1), (1, 1)))
+            wider = [sea[:, y : y + SIZE, x : x + SIZE] for y in range(3) for x in range(3)]
+            halo = np.pad(np.any(wider, axis=0).reshape(-1, CELLS), ((0, 0), (0, 1)))
 
 
 def _pack(flags):
@@ -93,6 +100,11 @@ for _value in range(256):
     for _n, _bit in enumerate(bit for bit in range(8) if _value >> bit & 1):
         _NTH[_value, _n] = _bit
 _BITS = np.unpackbits(np.arange(256, dtype=np.uint8)[:, None], axis=1, bitorder="little").astype(float)
+
+
+def _beside(fleets, sunk):
+    """The fleets, completed by the ships already sunk."""
+    return np.column_stack((fleets, np.repeat(sunk, len(fleets), axis=0)))
 
 
 def _popcount(words):
@@ -129,6 +141,8 @@ class _Styles:
 
     def __init__(self, tables):
         found = habits(tables.cells)
+        self.room = np.array([0, *(habit.room for habit in found)])
+        self.apart = tables.apart
         self.names = ("at random", *(habit.name for habit in found))
         likes = np.array([np.zeros(tables.total, bool), *(habit.places & tables.real for habit in found)])
         self.bits = _pack(likes)
@@ -153,6 +167,11 @@ class _Styles:
         result = np.ones((len(fleets), len(self.names)))
         for ship in fleets.T:
             result *= self.factor[:, ship].T
+        for style in np.flatnonzero(self.room):
+            for number, ship in enumerate(fleets.T):
+                for other in fleets.T[:number]:
+                    word = self.apart[self.room[style], ship, other // 64]
+                    result[:, style] *= word >> (other % 64).astype(np.uint64) & np.uint64(1)
         return result
 
 
@@ -246,6 +265,39 @@ def hidden_fleet(rng, draws=12):
     )
 
 
+@lru_cache(maxsize=None)
+def _attraction(kind):
+    """How many times more often than elsewhere a ship is put at each of its places: see ``balanced_fleet``."""
+    weights = []
+    for ship in placements(kind):
+        x, y = [index % SIZE for index in ship], [index // SIZE for index in ship]
+        along, across = (min(min(part), SIZE - 1 - max(part)) for part in (x, y))
+        if max(x) - min(x) < max(y) - min(y):
+            along, across = across, along
+        weights.append(1 if across else 3 if along else 4)
+    return weights
+
+
+def balanced_fleet(rng):
+    """The fleet of the computer: along an edge three times as often as elsewhere, in a corner four times.
+
+    The edges hide a ship better, but a player who expects it there finds it sooner. These weights are
+    where both effects cancel out: knowing them hardly helps. They come from a program that hid ships
+    and another that looked for them, each one learning from the other (docs/ENGINE.md).
+    """
+    choices = [(placements(kind), _attraction(kind)) for kind in FLEET]
+    while True:
+        fleet, forbidden = [], set()
+        for places, weights in choices:
+            (ship,) = rng.choices(places, weights)
+            if not forbidden.isdisjoint(ship):
+                break
+            fleet.append(ship)
+            forbidden |= around(ship)
+        else:
+            return tuple(fleet)
+
+
 class Engine:
     def __init__(self, rng=None, tuning=Tuning(), rotation=True):
         self.rng = rng if isinstance(rng, np.random.Generator) else np.random.default_rng(rng)
@@ -263,19 +315,19 @@ class Engine:
         fleets, weight, _, exact = self._fleets(steps, explains, everything, only_all=bool(styles))
         opinion = ()
         if styles:
-            # What each style says of the ships sunk; those afloat are judged fleet by fleet.
+            # The ships sunk already make some styles more likely than others.
+            sunk = np.array([[tables.number[ship] for _, ship in knowledge.sunk]], np.int64)
             belief = styles.prior / styles.total
-            for _, ship in knowledge.sunk:
-                belief = belief * styles.factor[:, tables.number[ship]]
         if exact:
             count = float(weight.sum())
             if styles and count:
-                share = styles.factors(fleets) * belief
+                share = styles.factors(_beside(fleets, sunk)) * belief
                 weight = weight * share.sum(axis=1)
                 opinion = share.sum(axis=0) / share.sum()
         elif styles:
-            fleets, weight, style, _ = self._fleets(steps, explains, everything, styles, belief)
-            count = float((weight / (styles.factors(fleets) @ belief)).sum())
+            first = belief * styles.factors(sunk)[0]
+            fleets, weight, style, _ = self._fleets(steps, explains, everything, styles, first, sunk[0])
+            count = float((weight / (styles.factors(_beside(fleets, sunk)) @ belief)).sum())
         else:
             count = float(weight.sum())
         if not len(weight):
@@ -290,7 +342,7 @@ class Engine:
             )[:CELLS]
         elif styles:
             fleets, weight, probability, opinion = self._sweep(
-                steps, explains, everything, fleets, weight, style, belief
+                steps, explains, everything, fleets, weight, style, belief, sunk
             )
         else:
             fleets, weight, probability, _ = self._sweep(steps, explains, everything, fleets, weight)
@@ -338,16 +390,20 @@ class Engine:
                 steps.append(_Step(number, words, found, sets))
         return steps, explains, (1 << len(groups)) - 1
 
-    def _free(self, step, fleets, skip=None):
-        """Places left to a ship by the others, as bits."""
+    def _free(self, step, fleets, skip=None, room=0, sunk=()):
+        """Places left to a ship by the others, as bits.
+
+        ``room``: for each fleet, the free cells that its style wants between two ships, besides the
+        one of the rules. The ships sunk only matter then: the shots already exclude what touches them.
+        """
         free = None
-        for other, ship in enumerate(fleets.T):
+        for other, ship in enumerate((*fleets.T, *sunk)):
             if other != skip:
-                row = self.tables.apart[ship, step.words]
+                row = self.tables.apart[room, ship, step.words]
                 free = row if free is None else np.bitwise_and(free, row, out=free)
         return free
 
-    def _fleets(self, steps, explains, everything, styles=None, belief=None, only_all=False):
+    def _fleets(self, steps, explains, everything, styles=None, belief=None, sunk=(), only_all=False):
         """Fleets that agree with the shots: all of them, or a weighted sample.
 
         Returns the fleets, their weights, their styles, and whether they are all there. With styles,
@@ -383,7 +439,10 @@ class Engine:
         left = np.full(len(weight), everything)
         exact = True
         for number, step in enumerate(steps):
-            free = self._free(step, fleets)
+            if styles is None:
+                free = self._free(step, fleets)
+            else:
+                free = self._free(step, fleets, None, styles.room[style], sunk)
             if free is None:
                 free = np.full((len(fleets), step.sets.shape[1]), ~np.uint64(0))
             # With styles, the places that they prefer are counted apart from the others.
@@ -438,7 +497,7 @@ class Engine:
             style = style[parent]
         return fleets, weight, style, exact
 
-    def _sweep(self, steps, explains, everything, fleets, weight, style=None, belief=None):
+    def _sweep(self, steps, explains, everything, fleets, weight, style=None, belief=None, sunk=None):
         """Moves each ship in turn, and counts every place it could have taken.
 
         With styles, that of each fleet is then drawn again, from the places of its ships.
@@ -450,7 +509,10 @@ class Engine:
         kept = []
         for _ in range(self.tuning.sweeps):
             for number, step in enumerate(steps):
-                free = self._free(step, fleets, number)
+                if style is None:
+                    free = self._free(step, fleets, number)
+                else:
+                    free = self._free(step, fleets, number, styles.room[style], sunk[0])
                 if free is None:
                     free = np.full((len(fleets), step.sets.shape[1]), ~np.uint64(0))
                 others = np.zeros(len(fleets), np.int64)
@@ -491,7 +553,7 @@ class Engine:
                 rank = np.clip(draw.astype(np.int64), 0, sizes[0] - 1)
                 fleets[:, number] = start + _nth(free, bits[0], rank)
             if style is not None:
-                share = styles.factors(fleets) * belief
+                share = styles.factors(_beside(fleets, sunk)) * belief
                 ends = np.cumsum(share, axis=1)
                 opinion = opinion + weight @ (share / ends[:, -1:])
                 draw = self.rng.random(len(fleets)) * ends[:, -1]

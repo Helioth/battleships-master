@@ -15,7 +15,7 @@ from pathlib import Path
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from battleships.engine import Engine, Tuning, hidden_fleet  # noqa: E402
+from battleships.engine import Engine, Tuning, balanced_fleet, hidden_fleet  # noqa: E402
 from battleships.engine_v1 import EngineV1  # noqa: E402
 from battleships.rules import CELLS, SHOTS_PER_SHIP, SIZE, Sea, around, random_fleet  # noqa: E402
 
@@ -52,6 +52,8 @@ PLAYERS = {
     "highest": lambda seed, turned: Engine(seed, HIGHEST, rotation=turned),
     "simple": lambda seed, _turned: Simple(seed),
 }
+# How they hide their ships when they can be turned: at random for the others
+HIDING = {"engine": balanced_fleet, "2.0": hidden_fleet}
 # Ratings of the opponents that never change, with ships turned or not
 RATINGS = {True: {"1.22": 950, "simple": 795}, False: {"1.22": 1000, "simple": 795}}
 
@@ -69,8 +71,8 @@ def pair(task):
         order = names[::-1] if swapped else names
         seas = [Sea(fleet) for fleet in fleets]
         for side, name in enumerate(order):
-            if turned and name in ("engine", "2.0"):  # they hide their own ships
-                seas[side] = Sea(hidden_fleet(rng))
+            if turned and name in HIDING:
+                seas[side] = Sea(HIDING[name](rng))
         players = [
             PLAYERS[name](4 * seed + 2 * swapped + side, turned)
             for side, name in enumerate(order)

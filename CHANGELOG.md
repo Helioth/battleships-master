@@ -2,6 +2,13 @@
 
 The engine that chooses the shots of the computer has its own history: [docs/ENGINE_HISTORY.md](docs/ENGINE_HISTORY.md).
 
+## Version 2.2.0 — December 2026
+
+- **The ships of the computer are harder to guess.** Engine 2.1 put them near the edges so often that a player who knew it could find them sooner. The new engine 2.2 hides them so that knowing how it does hardly helps.
+- **It guesses one more habit**: ships placed well apart from each other, which people often take for chance.
+- It replaces engine 2.1 in the preferences. The battles and the scores of engine 2.1 are kept, and a battle in progress goes on.
+- Fixed: the seas became smaller when the text above them needed two lines.
+
 ## Version 2.1.0 — December 2026
 
 - **The computer guesses your habits.** The new engine 2.1 no longer supposes that ships are placed at random. During a battle, it notices whether they are near the edges, along one side, in one part of the sea… and fires accordingly. It only uses the battle in progress: it remembers nothing from the previous ones.

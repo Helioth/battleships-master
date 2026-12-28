@@ -134,17 +134,24 @@ class Window(Gtk.ApplicationWindow):
         button.set_popup(self.menu)
         bar.pack_end(button)
 
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=12)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, border_width=12)
         self.add(page)
 
         # What to do now, and the buttons to do it
         banner = Gtk.Box(spacing=8)
         page.pack_start(banner, False, False, 0)
         self.headline = Gtk.Label(xalign=0)
-        self.detail = Gtk.Label(xalign=0, wrap=True)
+        self.detail = Gtk.Label(
+            xalign=0, yalign=0, wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END, has_tooltip=True
+        )
+        self.detail.connect("query-tooltip", self._whole_detail)
+        # Always the room of two lines: a longer text must not make the seas smaller.
+        room = Gtk.Overlay()
+        room.add(Gtk.Label(label=" \n "))
+        room.add_overlay(self.detail)
         texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
         texts.pack_start(self.headline, False, False, 0)
-        texts.pack_start(self.detail, False, False, 0)
+        texts.pack_start(room, False, False, 0)
         banner.pack_start(texts, True, True, 4)
         self.buttons = {}
         for name, text, action in (
@@ -192,6 +199,7 @@ class Window(Gtk.ApplicationWindow):
             seas.pack_start(card, True, True, 0)
 
         self.legend = Legend()
+        self.legend.set_margin_top(6)
         page.pack_start(self.legend, False, False, 0)
 
     def _menu(self):
@@ -652,6 +660,12 @@ class Window(Gtk.ApplicationWindow):
             view.queue_draw()
         self._refresh_cards()
         self._refresh_texts()
+
+    @staticmethod
+    def _whole_detail(label, _x, _y, _keyboard, tooltip):
+        """In a small window, the text that does not fit in its two lines."""
+        tooltip.set_text(label.get_text())
+        return label.get_layout().is_ellipsized()
 
     def _refresh_cards(self):
         """Shows where something happens, and the strength of each side."""

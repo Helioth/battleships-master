@@ -2,8 +2,9 @@
 
 Nobody places a fleet entirely at random. Some like the edges, others keep away from them, or put
 everything in one part of the sea. Each habit is described here by the places that it prefers; most
-of the ships follow it, not all of them. The engine supposes that a fleet was placed either at random
-or with one of these habits, and lets the shots tell which one is likely (see ``engine.py``).
+of the ships follow it, not all of them. One habit is about the room left between the ships. The
+engine supposes that a fleet was placed either at random or with one of these habits, and lets the
+shots tell which one is likely (see ``engine.py``).
 """
 
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from .rules import SIZE
 
 FOLLOW = 0.75  # share of the ships that follow the habit of their owner
 AT_RANDOM = 0.5  # share of the fleets supposed to have no habit at all
+ROOM = 2  # the most that a habit wants between two ships
 
 
 @dataclass(frozen=True)
@@ -21,6 +23,7 @@ class Habit:
     name: str  # “the ships are…”
     share: float  # among the fleets that have a habit, in proportion
     places: np.ndarray  # for each placement, whether the habit likes it
+    room: int = 0  # free cells between two ships, besides the one of the rules
 
 
 def habits(cells):
@@ -53,6 +56,9 @@ def habits(cells):
         Habit("in the bottom half", 0.5, inside(0, 10, 20, 10)),
         Habit("mostly horizontal", 1, width > height),
         Habit("mostly vertical", 1, height > width),
+        # What people often take for chance
+        Habit("well apart", 2, np.zeros(len(cells), bool), room=1),
+        Habit("well apart", 1, np.zeros(len(cells), bool), room=2),
     ]
     rows, columns = ("top", "middle", "bottom"), ("left", "centre", "right")
     for row, across in enumerate(rows):

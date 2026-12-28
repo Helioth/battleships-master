@@ -149,7 +149,7 @@ def check_scores(window, engines):
         seen.append(Counter(row[5] for row in rows))
         picture(dialog, f"7-scores-{'v2' if active else 'all'}-{window.game.engine_name}")
     dialog.response(Gtk.ResponseType.CLOSE)
-    assert seen == [Counter({"1.x": 494, **engines}), Counter({"2.1": engines["2.1"]})], seen
+    assert seen == [Counter({"1.x": 494, **engines}), Counter({"2.2": engines["2.2"]})], seen
     assert module.load_settings()["hide_v1"] is True
 
 
@@ -170,6 +170,21 @@ def check_players(window):
     assert shown["Against engine 1.22"] == "1 won of 2 (50\u00a0%)", shown
     picture(dialog, "7-players")
     dialog.response(Gtk.ResponseType.CLOSE)
+
+
+def check_steady_seas(window):
+    """Whatever the length of the text above them, the seas keep their size."""
+    news, sizes = window.news, set()
+    for text in ("Short.", "Long enough for two lines. " * 5, "Far too long, whatever the window. " * 20):
+        window.news = text
+        window.refresh()
+        settle(0.2)
+        sizes |= {(view.get_allocated_width(), view.get_allocated_height()) for view in window.views.values()}
+        lines = window.detail.get_layout().get_line_count()
+        assert lines == (1 if len(text) < 10 else 2), (lines, text)
+    assert len(sizes) == 1, sizes
+    window.news = news
+    window.refresh()
 
 
 def check_sunk_ships(window):
@@ -229,7 +244,7 @@ def next_start():
 def check_next_start(window):
     """Every preference, the size of the window and the battle in progress are found again."""
     wanted = {
-        "theme": "dark", "shots": True, "engine": "2.1", "analysis": True, "first": PLAYER,
+        "theme": "dark", "shots": True, "engine": "2.2", "analysis": True, "first": PLAYER,
         "delay": 7, "show_ships": False, "player": "Zoé",
     }  # fmt: skip
     dialog = window.show_preferences()
@@ -306,7 +321,7 @@ def win(window):
 
 def check_help(window):
     """The likely cells are shown after a question, and only cost the score."""
-    window._set("engine", "2.1")
+    window._set("engine", "2.2")
     window.new_game()
     window._random_placement()
     key(window, "f")
@@ -449,13 +464,14 @@ def main():
         window._set("analysis", shown)
         assert window.detail.get_text().endswith(" (77\u00a0%).") is shown, window.detail.get_text()
     window._set("analysis", True)
+    check_steady_seas(window)
     picture(window, "4-thinking")
 
     window._set("delay", 0)
     win(window)
     picture(window, "7-over")
     check_sunk_ships(window)
-    check_scores(window, {"2.1": 1})
+    check_scores(window, {"2.2": 1})
 
     # The same against the engine of 1997: the score tells it
     window._set("engine", "1.22")
@@ -464,7 +480,7 @@ def main():
     key(window, "f")
     assert window.game.engine_name == "1.22"
     win(window)
-    check_scores(window, {"2.1": 1, "1.22": 1})
+    check_scores(window, {"2.2": 1, "1.22": 1})
     check_help(window)
     check_giving_up(window)
     before = len(window.scores.scores())

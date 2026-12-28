@@ -2,6 +2,20 @@
 
 The engine is the part of the game that chooses the shots of the computer. A “volley” is all the shots of one turn. It has its own version number, which is also the one written beside each score. How the current one works, and what the rating means: [ENGINE.md](ENGINE.md). History of the game itself: [CHANGELOG.md](../CHANGELOG.md).
 
+## Engine 2.2 — December 2026
+
+**Rating: 1095**, the same as engine 2.1 within the precision of the measure: it wins 48.5 % ± 1.7 of the games against it. Its progress is against people, who learn where the computer hides its ships and do not place theirs at random.
+
+- **Its ships are harder to guess.** Engine 2.1 had about three ships out of six on an edge. A player who knows it needed 163 shots to sink them all; the same player now needs 171.
+- **One more habit: ships well apart.** Against such fleets it needs 163 shots, instead of 174 for engine 2.1.
+
+Tried, and not kept:
+
+- **counting everything at the end of a battle**, when few fleets are left, to choose the volley that ends it soonest: over 27,000 ends of battle, 0.016 ± 0.011 turn sooner out of 3.86;
+- **a priority to sinking that grows when few ships are left**, since each one then holds a larger part of the enemy's shots: 51.2 % ± 0.8 of the games won when it follows that part, as many as the engine against itself in the same measure (51.0 %), and 45.6 % ± 0.8 when it grows faster;
+- **looking one turn ahead** with a small neural network that learned, from the engine's own games, the chance to win after each volley: five networks, the best one winning 50.6 % ± 0.4 of 10,000 new games;
+- twelve settings of the volley searched together over 180,000 games: the present ones are as good as any.
+
 ## Engine 2.1 — December 2026
 
 **Rating: 1100** against opponents whose ships are placed at random, about the same as engine 2.0. Its progress is elsewhere: against people, who do not place their ships at random.

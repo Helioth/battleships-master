@@ -4,10 +4,10 @@ The engine is the part of the game that chooses the shots of the computer. Two c
 
 | Engine | How it chooses | Rating |
 | --- | --- | --- |
-| **2.1** (default) | probability of each cell and habits of the player, then the whole volley at once | **1100** |
+| **2.2** (default) | probability of each cell and habits of the player, then the whole volley at once | **1095** |
 | 1.22, of 1997 | special cases around the hits, lists of good cells elsewhere | 950 |
 
-Neither of them looks at your ships. What changed from one engine to the next is in [ENGINE_HISTORY.md](ENGINE_HISTORY.md), with a description of engine 1.22. This page explains the rating, then engine 2.1 ([`battleships/engine.py`](../battleships/engine.py)).
+Neither of them looks at your ships. What changed from one engine to the next is in [ENGINE_HISTORY.md](ENGINE_HISTORY.md), with a description of engine 1.22. This page explains the rating, then engine 2.2 ([`battleships/engine.py`](../battleships/engine.py)).
 
 ## The rating
 
@@ -28,7 +28,8 @@ It works like the Elo rating of chess: only the difference between two players c
 | Highest probabilities, one by one | 970 ± 10 | |
 | Engine 1.22 | 1000 (reference) | 950 ± 12 |
 | Engine 2.0 | 1160 ± 10 | 1115 ± 20 |
-| **Engine 2.1** | | **1100 ± 15** |
+| Engine 2.1 | | 1100 ± 15 |
+| **Engine 2.2** | | **1095 ± 15** |
 
 The preferences show the last column: those are the rules of the game today. Both engines lose points there, since ships that turn are harder to find. The games behind these numbers:
 
@@ -38,15 +39,18 @@ The preferences show the last column: those are the rules of the game today. Bot
 | Engine 2.0 against the simple player | | 83.8 % ± 1.1 |
 | Engine 2.1 against 1.22 | | 73.8 % ± 1.6 |
 | Engine 2.1 against the simple player | | 82.2 % ± 1.3 |
+| Engine 2.2 against 1.22 | | 70.5 % ± 1.6 |
+| Engine 2.2 against the simple player | | 84.8 % ± 1.5 |
+| Engine 2.2 against 2.1 | | 48.5 % ± 1.7 |
 | Simple player against 1.22 | 23.5 % ± 0.9 | 28.9 % ± 1.0 |
 
-Engines 1.22 and the simple player place their ships at random, so there is no habit to guess in these games: this rating does not show what engine 2.1 gains against people (see [below](#the-habits-of-the-player)).
+Engines 1.22 and the simple player place their ships at random, so there is no habit to guess in these games: this rating does not show what engines 2.1 and 2.2 gain against people (see [the habits](#the-habits-of-the-player) and [its own ships](#its-own-ships)).
 
-With ships turned, engine 2.0 also hides its own ships its own way (see below). With its ships at random, it wins 68.9 % ± 1.6 against 1.22.
+With ships turned, engines 2.x also hide their own ships their own way (see below). With its ships at random, engine 2.0 wins 68.9 % ± 1.6 against 1.22.
 
 `python3 tests/rating.py` measures the current engine again.
 
-# Engine 2.1
+# Engine 2.2
 
 The documentation of version 1.23 already said what a better engine would be: “an algorithm that gives each cell a probability of being occupied, according to the shots already fired and the ships already sunk”. This is that algorithm.
 
@@ -72,31 +76,33 @@ There are only 4,096 ways to place one ship. Which pairs can be together is comp
 
 ## The habits of the player
 
-People do not place their ships at random. Engine 2.0 supposed that they do, and counted every fleet for the same: with four ships already found on the edges, it still looked for the last two everywhere. Engine 2.1 supposes that a fleet was placed:
+People do not place their ships at random. Engine 2.0 supposed that they do, and counted every fleet for the same: with four ships already found on the edges, it still looked for the last two everywhere. Engine 2.2, as 2.1 before it, supposes that a fleet was placed:
 
 - at random, once out of two;
-- otherwise with one of 24 habits: near the edges, near one of them, in the corners, away from the edges, in one half or one part of the sea, mostly in one direction. Three ships out of four then follow the habit, the others are anywhere, since nobody is perfectly regular.
+- otherwise with one of 26 habits: near the edges, near one of them, in the corners, away from the edges, in one half or one part of the sea, mostly in one direction, well apart from each other. Three ships out of four then follow the habit, the others are anywhere, since nobody is perfectly regular. Only the room between the ships concerns them all.
 
 A habit makes some fleets more likely than others. Nothing decides that “this player likes the edges”: each fleet of the sample is drawn together with the habit that placed it, and both must agree with the shots (Bayes' rule). Hits, misses and sunk ships therefore make each habit more or less likely, turn after turn, and the probabilities of the cells follow. Without any regularity, chance remains the best explanation and little changes.
 
 The habits are in [`battleships/habits.py`](../battleships/habits.py). Only the battle in progress is used: the engine remembers nothing from one battle to the next, so that a score means the same for everybody.
 
-Shots received until the last ship is sunk, 24 per turn, by fleets placed in several ways (`python3 tests/people.py`). These players are simulated, and written apart from the habits above; the last two follow none of them:
+Shots received until the last ship is sunk, 24 per turn, by 300 fleets of each kind, placed in several ways (`python3 tests/people.py`). These players are simulated, and written apart from the habits above; the last two follow none of them:
 
-| Fleet | Engine 2.0 | Engine 2.1 | Difference (± 3) |
-| --- | --- | --- | --- |
-| at random | 169 | 172 | +2.5 (+1 %) |
-| like the computer | 181 | 172 | −9.2 (−5 %) |
-| on the edges | 179 | 154 | −25.6 (−14 %) |
-| along one side | 184 | 142 | −42.0 (−23 %) |
-| in one part of the sea | 169 | 147 | −22.2 (−13 %) |
-| around the middle | 164 | 157 | −6.3 (−4 %) |
-| never near an edge | 161 | 154 | −7.1 (−4 %) |
-| ships in the same direction | 168 | 169 | +1.6 (+1 %) |
-| along a diagonal | 172 | 169 | −2.3 (−1 %) |
-| well apart | 168 | 174 | +6.2 (+4 %) |
+| Fleet | Engine 2.0 | Engine 2.1 | Engine 2.2 | 2.2 against 2.0 (± 3) |
+| --- | --- | --- | --- | --- |
+| at random | 169 | 172 | 168 | −1.9 (−1 %) |
+| hidden by engine 2.1 | 181 | 172 | 173 | −8.1 (−4 %) |
+| on the edges | 179 | 154 | 153 | −26.3 (−15 %) |
+| along one side | 184 | 142 | 142 | −42.3 (−23 %) |
+| in one part of the sea | 169 | 147 | 153 | −15.8 (−9 %) |
+| around the middle | 164 | 157 | 157 | −6.6 (−4 %) |
+| never near an edge | 161 | 154 | 158 | −3.1 (−2 %) |
+| well apart | 168 | 174 | 163 | −4.8 (−3 %) |
+| ships in the same direction | 168 | 169 | 169 | +0.8 (0 %) |
+| along a diagonal | 172 | 169 | 169 | −3.0 (−2 %) |
 
-In whole battles against engine 2.0:
+The habit added in engine 2.2, ships well apart, has a small price elsewhere: against 300 other fleets placed in one part of the sea, it needed 156 shots, and engine 2.1 154.
+
+In whole battles, engine 2.1 against engine 2.0:
 
 | Fleets of both sides | Won by engine 2.1 |
 | --- | --- |
@@ -116,13 +122,19 @@ A volley is all the shots of one turn. They are fired before any answer is seen.
 
 ## Its own ships
 
-A ship near the edge is harder to find: fewer ships fit there, so its cells are less likely. The engine draws twelve legal fleets at random and keeps the one whose cells are the least likely on average. Such a fleet has about three ships on the edge instead of one or two, and lasts 11 % longer against the engine itself.
+A ship near the edge is harder to find: fewer ships fit there, so its cells are less likely. Engines 2.0 and 2.1 draw twelve legal fleets at random and keep the one whose cells are the least likely on average, which often puts three ships on the edge. But a player who has seen it a few times looks there first, and then finds them *sooner* than ships placed at random.
 
-| Fleets drawn | 1 | 3 | 6 | 12 | 40 |
-| --- | --- | --- | --- | --- | --- |
-| Shots received before the last ship is sunk (± 1.8) | 106 | 111 | 113 | 118 | 125 |
+Engine 2.2 looks for the balance: ships hidden so that knowing how it is done hardly helps. Two programs learned from each other over many battles, one hiding the ships, the other looking for them while knowing how often each place is used. What they agreed on is simple enough to be written in one line: a ship is put along an edge three times as often as elsewhere, in a corner four times.
 
-Twelve is a compromise: with more, the fleet would be safer against an engine, but a player would soon know where to look. Engine 1.22 places its ships entirely at random.
+Shots received until the last ship is sunk, 24 per turn (± 1), so more is better:
+
+| Ships hidden | looked for by engine 2.0 | by engine 2.1 | by a player who knows how they are hidden |
+| --- | --- | --- | --- |
+| at random | 168 | 171 | 167 |
+| by engines 2.0 and 2.1 | 180 | 172 | **163** |
+| by engine 2.2 | 177 | 174 | **171** |
+
+The worst case is what counts: 171 instead of 163. Engine 1.22 places its ships entirely at random.
 
 ## What was measured
 
@@ -151,6 +163,14 @@ The same for engine 2.1 and the priority given to sinking a wounded ship, a natu
 
 A value of 3 won 48.8 % ± 0.9 of 1,800 games against 2, with ships hardly sunk sooner.
 
-A wider search, with its own values for each kind of ship, found nothing better: the settings and the precision of the sample no longer limit the engine.
+Sinking counts more at the end: when two ships are left, one of them holds half of the enemy's shots. The engine already prefers to finish it, and stressing it further with the number of ships left (n) brings nothing. Games won against the engine itself, with a copy of it in C, twenty times faster:
+
+| Sinking a ship is worth | Games won (± 0.8) |
+| --- | --- |
+| 2, always (kept) | 51.0 % |
+| 2 × 6/n | 51.2 % |
+| 2 × (6/n)² | 45.6 % |
+
+Wider searches, with values for each kind of ship and for each stage of the battle, found nothing better: the settings and the precision of the sample no longer limit the engine. Looking further ahead does not help either (see [the history](ENGINE_HISTORY.md)): the best choice among eight good volleys would gain about 20 points in all, too little to be recognised reliably.
 
 Time per volley on a laptop running on battery: 0.14 s on average, 0.45 s at most, with or without the habits. Engine 1.22 takes up to 0.34 s, because it looks from four sides.

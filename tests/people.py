@@ -16,7 +16,7 @@ from pathlib import Path
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from battleships.engine import Engine, Tuning, hidden_fleet  # noqa: E402
+from battleships.engine import Engine, Tuning, balanced_fleet, hidden_fleet  # noqa: E402
 from battleships.rules import FLEET, SIZE, Sea, around, placements, random_fleet  # noqa: E402
 
 
@@ -105,7 +105,8 @@ def well_apart(rng):
 
 PEOPLE = {
     "at random": random_fleet,
-    "like the computer": hidden_fleet,
+    "like the computer": balanced_fleet,
+    "like engine 2.1": hidden_fleet,
     "on the edges": edges,
     "along one side": one_side,
     "in one part of the sea": one_part,

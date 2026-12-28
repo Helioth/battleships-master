@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from battleships.engine import Engine, Tuning, hidden_fleet  # noqa: E402
+from battleships.engine import Engine, Tuning, _attraction, balanced_fleet, hidden_fleet  # noqa: E402
 from battleships.rules import (  # noqa: E402
     CELLS,
     FLEET,
@@ -33,6 +33,16 @@ def enumerate_fleets(knowledge, styles=None):
     def factor(ship):
         return styles.factor[:, numbers[ship]] if styles else np.ones(1)
 
+    def apart(ships):
+        """1 for each style that accepts the distance between these ships, 0 for the others."""
+        if not styles or len(ships) < 2:
+            return 1
+        gap = min(
+            max(abs(a % 20 - b % 20), abs(a // 20 - b // 20)) - 1
+            for number, one in enumerate(ships) for other in ships[:number] for a in one for b in other
+        )  # fmt: skip
+        return styles.room < gap
+
     sunk = dict(knowledge.sunk)
     belief = styles.prior / styles.total if styles else np.ones(1)
     for ship in sunk.values():
@@ -49,19 +59,20 @@ def enumerate_fleets(knowledge, styles=None):
     ]
     seen, count, total = np.zeros(CELLS), 0, np.zeros(len(belief))
 
-    def go(step, used, near, weight):
+    def go(step, used, near, weight, ships):
         nonlocal count, total
         if step == len(places):
             if knowledge.hits <= used:
                 count += 1
+                weight = weight * apart(ships)
                 total += weight
                 seen[list(used)] += weight.sum()
             return
         for ship, halo, more in places[step]:
             if near.isdisjoint(ship):
-                go(step + 1, used | ship, near | halo, weight * more)
+                go(step + 1, used | ship, near | halo, weight * more, [*ships, ship])
 
-    go(0, frozenset(), frozenset(), belief)
+    go(0, frozenset(), frozenset(), belief, list(sunk.values()))
     twins = [FLEET[number] for number in afloat].count("Destroyer") == 2
     return seen / total.sum(), count / (2 if twins else 1), total / total.sum()
 
@@ -215,6 +226,13 @@ class Habits(unittest.TestCase):
         self.assertEqual(after.suspicion[0], "near the edges")
         self.assertGreater(after.probability[border].sum(), 1.5 * before.probability[border].sum())
 
+    def test_ships_well_apart_are_guessed(self):
+        places = ((3, 3, 0), (15, 3, 0), (3, 10, 0), (10, 9, 0), (17, 10, 0), (10, 16, 0))
+        before, after = self.after(places, 4)
+        close = sorted(set().union(*(around(around(ship_at(kind, *place))) for kind, place in zip(FLEET[:4], places))))
+        self.assertGreater(sum(share for name, share in after.habits if name == "well apart"), 0.15)
+        self.assertLess(after.probability[close].sum(), before.probability[close].sum())
+
     def test_nothing_is_suspected_at_first(self):
         analysis = Engine(1, Tuning(fleets=2000, habits=True)).analyse(Knowledge())
         self.assertIsNone(analysis.suspicion)
@@ -223,7 +241,7 @@ class Habits(unittest.TestCase):
 
     def test_every_habit_leaves_room_for_a_fleet(self):
         styles = Engine(1, Tuning(habits=True)).styles
-        self.assertEqual(len(styles.names), 25)
+        self.assertEqual(len(styles.names), 27)
         self.assertAlmostEqual(styles.prior.sum(), 1)
         self.assertTrue((styles.total > 0).all())
 
@@ -242,6 +260,20 @@ class OwnShips(unittest.TestCase):
 
         usual = [random_fleet(random.Random(seed)) for seed in range(150)]
         self.assertGreater(sum(map(on_the_edge, fleets)), 1.5 * sum(map(on_the_edge, usual)))
+
+    def test_balanced_fleet(self):
+        """Each place is drawn as often as its weight says, and the whole sea is used."""
+        self.assertEqual(sorted(set(_attraction(FLEET[0]))), [1, 3, 4])
+        fleets = [balanced_fleet(random.Random(seed)) for seed in range(600)]
+        for fleet in fleets:
+            Sea(fleet)
+        self.assertEqual(len(set(fleets)), 600)
+        self.assertEqual(len({index for fleet in fleets for ship in fleet for index in ship}), CELLS)
+        for number, kind in enumerate(FLEET):
+            places, weights = placements(kind), _attraction(kind)
+            expected = sum(weight for weight in weights if weight > 1) / sum(weights)
+            found = sum(weights[places.index(fleet[number])] > 1 for fleet in fleets) / len(fleets)
+            self.assertAlmostEqual(found, expected, delta=0.1)  # a little more: ships at the edge leave more room
 
 
 class Games(unittest.TestCase):
