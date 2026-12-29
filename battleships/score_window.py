@@ -155,6 +155,13 @@ class ScoresDialog(Gtk.Dialog):
         ink = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
         slot, highest = width / len(self.steps), max(1, *(number for _, number in self.steps))
         context.set_font_size(9)
+
+        def centred(text, column, y):
+            """Writes a text in the middle of a column."""
+            extents = context.text_extents(text)
+            context.move_to((column + 0.5) * slot - extents.x_bearing - extents.width / 2, y)
+            context.show_text(text)
+
         for column, (low, number) in enumerate(self.steps):
             tall = (height - 28) * number / highest
             context.set_source_rgb(*BLUE)
@@ -162,11 +169,9 @@ class ScoresDialog(Gtk.Dialog):
             context.fill()
             context.set_source_rgba(ink.red, ink.green, ink.blue, 1)
             if number:
-                context.move_to(column * slot + 3, height - 17 - tall)
-                context.show_text(str(number))
+                centred(str(number), column, height - 17 - tall)
             if low % 100 == 0:
-                context.move_to(column * slot + 1, height - 3)
-                context.show_text(str(low))
+                centred(str(low), column, height - 3)
 
     # ------------------------------------------------------------------ players
 

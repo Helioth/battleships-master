@@ -2,6 +2,10 @@
 
 The engine that chooses the shots of the computer has its own history: [docs/ENGINE_HISTORY.md](docs/ENGINE_HISTORY.md).
 
+## Version 2.2.2 — December 2026
+
+- High scores: the numbers of the chart are centred on their bars.
+
 ## Version 2.2.1 — December 2026
 
 - Fixed: the window froze, for up to several seconds, when the first battle started. The computer now prepares itself while you place your ships. It plays exactly as before.
