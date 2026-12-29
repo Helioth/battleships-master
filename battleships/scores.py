@@ -58,10 +58,26 @@ def rank(score, rows):
     return 1 + sum(row[0] > score for row in rows)
 
 
+STEPS = range(-100, 900, 50)  # those of the chart; the first and the last ones have no end
+
+
+def by_steps(pairs):
+    """(score, number) pairs put together by steps of 50 points: [first score of the step, number]."""
+    steps = [[low, 0] for low in STEPS]
+    for score, number in pairs:
+        steps[min(max((score - STEPS.start) // STEPS.step, 0), len(steps) - 1)][1] += number
+    return steps
+
+
+def step_name(low):
+    if low == STEPS[0]:
+        return f"below {STEPS[1]}".replace("-", "\u2212")
+    if low == STEPS[-1]:
+        return f"{low} and more"
+    return f"{low} to {low + STEPS.step - 1}".replace("-", "\u2212")
+
+
 def statistics(values):
     """What SHSCORE displayed: number of games, average, and games by steps of 50 points."""
-    steps = [[low, 0] for low in range(-100, 900, 50)]
-    for value in values:
-        steps[min(max((value + 100) // 50, 0), len(steps) - 1)][1] += 1
     average = round(sum(values) / len(values)) if values else 0
-    return len(values), average, steps
+    return len(values), average, by_steps((value, 1) for value in values)

@@ -54,7 +54,8 @@ Close the game when you like: the next start continues the battle. â€œNew gameâ€
 it then counts as lost.
 
 ## Scores and statistics
-- **High scores**: all the battles won, and the scores of versions 1.x.
+- **High scores**: all the battles won, and the scores of versions 1.x. The dark lines of the chart \
+tell how likely each score is when both sides play at random and you start.
 - **Players**: the results of each player, and a rating that compares them with the engines.
 - **Export and import**: all your battles in an encrypted file, for another player. Battles \
 already there are not added twice, and each one is played again to check it.

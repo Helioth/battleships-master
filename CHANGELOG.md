@@ -2,6 +2,12 @@
 
 The engine that chooses the shots of the computer has its own history: [docs/ENGINE_HISTORY.md](docs/ENGINE_HISTORY.md).
 
+## Version 2.3.0 — December 2026
+
+- **High scores against chance.** On the chart, a dark line across each bar tells how likely this score is when both sides place their ships and fire at random, the player starting. The figures come from 10¹⁴ battles, already played.
+- **“Run more random battles…”**, under the chart, goes on with them in the background. A small library in C plays all the battles that are in the same situation together, with the same chances as one by one: 10¹³ battles take one or two seconds on a recent computer. The window shows them falling on the pile of those already recorded, the probability of each score, what the current run changes in it, and the scores that nobody had ever seen. The results are stored with your scores.
+- The list of the high scores shows all of them, only those against engines 1.x, or only those against engines 2.x.
+
 ## Version 2.2.2 — December 2026
 
 - High scores: the numbers of the chart are centred on their bars.

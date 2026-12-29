@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 import gi
+import numpy as np
 
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
@@ -14,11 +15,15 @@ from . import exchange  # noqa: E402
 from .database import OLD  # noqa: E402
 from .engines import OFFERED  # noqa: E402
 from .players import RECENT, SETTLED, counted, progress, rating, share, statistics  # noqa: E402
+from .random_battles import figures, powers, probability, shares  # noqa: E402
+from .random_window import colours  # noqa: E402
+from .scores import step_name  # noqa: E402
 from .scores import rating as words  # noqa: E402
 from .scores import statistics as distribution  # noqa: E402
 
-BLUE = (0.24, 0.49, 0.65)
+LISTS = {"all": "All scores", "1.x": "Engines 1.x scores only", "2.x": "Engines 2.x scores only"}
 NONE = "–"
+MARGIN = 14  # of the chart of the scores
 SHARING = """<b>Compare your battles with those of a friend</b>
 
 1.  <b>Export…</b> writes all the battles of this computer in one file.
@@ -55,14 +60,18 @@ def day(date):
 
 
 class ScoresDialog(Gtk.Dialog):
-    """``hidden``: the scores against engines 1.x; ``mine``: points of the battle just won, to be shown."""
+    """``shown``: the scores to list, among LISTS; ``mine``: points of the battle just won, to be shown.
 
-    def __init__(self, parent, database, settings, change, hidden=False, mine=None):
+    ``more``: opens the window that plays random battles.
+    """
+
+    def __init__(self, parent, database, settings, change, more, shown="all", mine=None):
         super().__init__(title="Scores and statistics", transient_for=parent, modal=True)
-        self.set_default_size(760, 640)
+        self.set_default_size(800, 730)
         self.add_button("Close", Gtk.ResponseType.CLOSE)
         self.connect("response", self._answered)
-        self.database, self.settings, self.change, self.hidden = database, settings, change, hidden
+        self.database, self.settings, self.change = database, settings, change
+        self.more, self.shown = more, shown
         self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         for name, title, build in (
             ("scores", "High scores", self._scores_page),
@@ -106,27 +115,40 @@ class ScoresDialog(Gtk.Dialog):
         self.list = Gtk.ListStore(int, int, str, str, str, str)
         self.tree, scroll = self._list(("Rank", "Points", "Name", "Level", "Date", "Engine"), (0, 1), 2)
         self.tree.set_model(self.list)
-        self.hide_v1 = Gtk.CheckButton(
-            label="Hide the scores against engines 1.x", active=self.hidden
-        )
-        self.hide_v1.connect("toggled", self._hide_changed)
+        choices = Gtk.Box(spacing=16, halign=Gtk.Align.CENTER)
+        self.choices = {}
+        for key, text in LISTS.items():
+            button = Gtk.RadioButton(label=text, group=self.choices.get("all"))
+            button.set_active(key == self.shown)
+            button.connect("toggled", self._list_changed, key)
+            self.choices[key] = button
+            choices.pack_start(button, False, False, 0)
         self.summary = Gtk.Label(justify=Gtk.Justification.CENTER)
-        self.steps = []
-        self.chart = Gtk.DrawingArea()
-        self.chart.set_size_request(-1, 90)
+        self.steps, self.random = [], []
+        self.chart = Gtk.DrawingArea(has_tooltip=True)
+        self.chart.set_size_request(-1, 180)
         self.chart.connect("draw", self._draw_steps)
-        page.pack_start(self.hide_v1, False, False, 0)
+        self.chart.connect("query-tooltip", self._tell_step)
+        self.random_note = Gtk.Label(xalign=0, wrap=True, max_width_chars=60)
+        button = Gtk.Button(label="Run more random battles…", valign=Gtk.Align.CENTER)
+        button.connect("clicked", lambda *_: self.more())
+        bottom = Gtk.Box(spacing=12)
+        bottom.pack_start(self.random_note, True, True, 0)
+        bottom.pack_start(button, False, False, 0)
+        page.pack_start(choices, False, False, 0)
         page.pack_start(scroll, True, True, 0)
         page.pack_start(self.summary, False, False, 0)
         page.pack_start(self.chart, False, False, 0)
+        page.pack_start(bottom, False, False, 0)
 
-    def _hide_changed(self, _button):
-        self.change("hide_v1", self.hide_v1.get_active())
-        self._fill_scores()
+    def _list_changed(self, button, key):
+        if button.get_active():
+            self.shown = key
+            self.change("scores", key)
+            self._fill_scores()
 
     def _fill_scores(self):
-        hidden = self.hide_v1.get_active()
-        rows = self.database.scores(not hidden)
+        rows = self.database.scores(self.shown)
         self.list.clear()
         place = 0
         for number, (points, name, date, engine) in enumerate(rows, 1):
@@ -134,10 +156,17 @@ class ScoresDialog(Gtk.Dialog):
                 place = number
             self.list.append((place, points, name, words(points), day(date), engine))
         games, average, self.steps = distribution([row[0] for row in rows])
-        engines = "engines 2.x only" if hidden else "all engines"
-        self.summary.set_markup(
-            f"{count(games, 'battle')} won, {average} points on average\n"
-            f"<small>Number of battles by score, {engines}</small>"
+        self.summary.set_text(f"{count(games, 'battle')} won, {average} points on average")
+        self.fill_random()
+
+    def fill_random(self):
+        """The scores of random battles; called again when more of them were played."""
+        counts = np.array(self.database.random_scores())
+        found, self.random = figures(counts), [share.value for share in shares(counts)]
+        self.random_note.set_markup(
+            f"<small>Without any engine: both sides play at random and you start. {percent(found.won)} won, "
+            f"{found.average:.0f} points on average.\n"
+            f"{powers(found.battles)} battles run. The same for versions 1.x and 2.x.</small>"
         )
         self.chart.queue_draw()
 
@@ -149,29 +178,73 @@ class ScoresDialog(Gtk.Dialog):
             self.tree.set_cursor(path)
             self.tree.scroll_to_cell(path, None, True, 0.5, 0)
 
+    def _tell_step(self, widget, x, _y, _keyboard, tooltip):
+        """The figures of the bars under the mouse."""
+        column = int((x - MARGIN) * len(self.steps) // (widget.get_allocated_width() - 2 * MARGIN))
+        if not 0 <= column < len(self.steps):
+            return False
+        low, number = self.steps[column]
+        games = sum(number for _, number in self.steps)
+        part = f" ({number / games:.1%})" if games else ""
+        chance = probability(self.random[column])
+        text = f"{step_name(low)} points\n{count(number, 'battle')} won{part}\nAt random: {chance}"
+        tooltip.set_text(text.replace("%", "\u00a0%"))
+        return True
+
     def _draw_steps(self, widget, context):
-        """Number of battles by steps of 50 points."""
+        """By steps of 50 points, the share of the battles listed and that of the random battles."""
         width, height = widget.get_allocated_width(), widget.get_allocated_height()
         ink = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
-        slot, highest = width / len(self.steps), max(1, *(number for _, number in self.steps))
-        context.set_font_size(9)
+        games = max(1, sum(number for _, number in self.steps))
+        highest = max(*self.random, *(number / games for _, number in self.steps))
+        light, dark, _ = colours(widget)
+        margin, top, bottom = MARGIN, 38, height - 32
+        slot = (width - 2 * margin) / len(self.steps)
 
-        def centred(text, column, y):
-            """Writes a text in the middle of a column."""
+        def centred(text, x, y):
             extents = context.text_extents(text)
-            context.move_to((column + 0.5) * slot - extents.x_bearing - extents.width / 2, y)
+            context.move_to(x - extents.x_bearing - extents.width / 2, y)
             context.show_text(text)
 
-        for column, (low, number) in enumerate(self.steps):
-            tall = (height - 28) * number / highest
-            context.set_source_rgb(*BLUE)
-            context.rectangle(column * slot + 1, height - 14 - tall, slot - 2, tall)
+        # What the colours are
+        context.set_font_size(10)
+        x = margin
+        for colour, tall, text in (
+            (light, 10, "Battles won, with their number"),
+            (dark, 3, "Random battles, with the probability of each score below"),
+        ):
+            context.set_source_rgb(*colour)
+            context.rectangle(x, 9 - tall / 2, 16, tall)
             context.fill()
             context.set_source_rgba(ink.red, ink.green, ink.blue, 1)
+            context.move_to(x + 21, 13)
+            context.show_text(text)
+            x += 42 + context.text_extents(text).x_advance
+        context.set_font_size(9)
+        context.set_source_rgb(*light)
+        for column, (_, number) in enumerate(self.steps):
+            tall = (bottom - top) * number / games / highest
+            context.rectangle(margin + column * slot, bottom - tall, slot + 0.3, tall)
+        context.fill()
+        for column, ((low, number), chance) in enumerate(zip(self.steps, self.random)):
+            left = margin + column * slot
+            bar, line = (bottom - (bottom - top) * share / highest for share in (number / games, chance))
+            context.set_source_rgba(ink.red, ink.green, ink.blue, 1)
             if number:
-                centred(str(number), column, height - 17 - tall)
+                # Above the bar, and above the line too if it is just there
+                centred(str(number), left + slot / 2, (line if bar - 14 < line < bar + 2 else bar) - 4)
             if low % 100 == 0:
-                centred(str(low), column, height - 3)
+                context.rectangle(left, bottom, 1, 4)
+                context.fill()
+                centred(str(low), left, bottom + 13)
+            if chance >= 0.0005:
+                centred(f"{chance:.1%}".replace("%", "\u00a0%"), left + slot / 2, height - 4)
+                context.set_source_rgb(*dark)
+                context.rectangle(left, line - 1.5, slot, 3)
+                context.fill()
+        context.set_source_rgba(ink.red, ink.green, ink.blue, 0.4)
+        context.rectangle(margin, bottom, width - 2 * margin, 1)
+        context.fill()
 
     # ------------------------------------------------------------------ players
 
@@ -315,7 +388,7 @@ class ScoresDialog(Gtk.Dialog):
             context.move_to(4, y + 4)
             context.show_text(str(choice.rating))
         context.set_dash([])
-        context.set_source_rgb(*BLUE)
+        context.set_source_rgb(*colours(widget)[0])
         context.set_line_width(2.5)
         context.new_path()  # the texts have left a current point
         for number, value in enumerate(self.curve):

@@ -17,6 +17,7 @@ from battleships.database import HISTORY, Battle, Database, read_sco, seal, text
 from battleships.engines import ENGINES  # noqa: E402
 from battleships.game import COMPUTER, LEFT, LOST, PLAYER, WON  # noqa: E402
 from battleships.players import START, expected, progress, rating, share, statistics  # noqa: E402
+from battleships.random_battles import LOWEST, starting_counts  # noqa: E402
 from tests.battles import assisted, battle, left_battle  # noqa: E402
 
 
@@ -60,9 +61,11 @@ class Stored(unittest.TestCase):
         for name, game in (("Ann", battle(1)), ("Bob", battle(2, "1.22")), ("Cid", assisted(battle(3)))):
             base.add(name, game)
         base.add("Dan", battle(4, winner=COMPUTER))
-        self.assertEqual([row[1::2] for row in base.scores(with_v1=False)], [("Ann", "2.0")])
+        self.assertEqual([row[1::2] for row in base.scores("2.x")], [("Ann", "2.0")])
         self.assertEqual(len(base.scores()), 496)
         self.assertIn(("Bob", "1.22"), [row[1::2] for row in base.scores()])
+        old = base.scores("1.x")
+        self.assertEqual((len(old), {row[3] for row in old}), (495, {"1.x", "1.22"}))
 
     def test_lists_of_the_former_layouts(self):
         """The first one kept the version of the game: all its new scores were won against engine 2.0."""
@@ -95,12 +98,37 @@ class Stored(unittest.TestCase):
             old.close()
             for _ in range(2):
                 base = Database(path)
-                self.assertEqual([row[3] for row in base.scores(with_v1=False)], ["2.0"])
+                self.assertEqual([row[3] for row in base.scores("2.x")], ["2.0"])
                 self.assertEqual(len(base.scores()), 2 + (layout == 3))
             if layout == 3:
                 (kept,) = base.for_export()
                 self.assertEqual((kept.player, kept.points, kept.record), ("Bob", game.points(), record))
                 self.assertEqual((kept.hits, kept.first), (26, game.first))
+
+
+    def test_random_battles(self):
+        """A table for every possible score, that only grows; the fourth layout did not have it."""
+        start = [list(column) for column in zip(*starting_counts())][1:]
+        base = Database(self.path)
+        base.add("Ann", battle(1), "2026-12-28")
+        self.assertEqual(base.random_scores(), start)
+        rows = base.scores(), base.battles(), base.for_export()
+        old = sqlite3.connect(self.path)
+        old.execute("DROP TABLE random_score")
+        old.execute("PRAGMA user_version = 4")
+        old.commit()
+        old.close()
+        for _ in range(2):
+            base = Database(self.path)
+            self.assertEqual(base.random_scores(), start)
+            self.assertEqual((base.scores(), base.battles(), base.for_export()), rows)
+        won, lost = ([0] * len(column) for column in start)
+        won[0], won[7], lost[-1] = 5, 10**12, 3
+        for _ in range(2):
+            base.add_random(won, lost, LOWEST)
+        added = [[new - old for new, old in zip(*columns)] for columns in zip(base.random_scores(), start)]
+        self.assertEqual(added, [[2 * number for number in column] for column in (won, lost)])
+        self.assertEqual(Database(self.path).random_scores(), base.random_scores())
 
 
 def results(wins, battles, engine="2.0", first=PLAYER, player="Ann"):

@@ -11,6 +11,8 @@ python3 tests/test_engine.py Games.test_whole_games_end >"$logs/games-1" 2>&1 & 
 python3 tests/test_engine.py Games.test_other_games_end >"$logs/games-2" 2>&1 & jobs+=($!)
 python3 tests/test_rules_and_scores.py >"$logs/rules-and-scores" 2>&1 & jobs+=($!)
 python3 tests/test_database.py >"$logs/database" 2>&1 & jobs+=($!)
+python3 tests/test_random_battles.py Library >"$logs/random-library" 2>&1 & jobs+=($!)
+python3 tests/test_random_battles.py Law Playing Table >"$logs/random-battles" 2>&1 & jobs+=($!)
 python3 tests/test_exchange.py >"$logs/exchange" 2>&1 & jobs+=($!)
 python3 tests/test_engine_v1.py >"$logs/engine-v1" 2>&1 & jobs+=($!)
 python3 tests/test_install.py >"$logs/install" 2>&1 & jobs+=($!)

@@ -12,6 +12,9 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
 
 HOME = tempfile.TemporaryDirectory(prefix="battleships-probe-")
 for variable in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
@@ -29,6 +32,7 @@ from battleships import window as module  # noqa: E402
 from battleships.appearance import is_dark  # noqa: E402
 from battleships.database import Database  # noqa: E402
 from battleships.game import COMPUTER, LEFT, LOST, PLAYER, WON  # noqa: E402
+from battleships.random_battles import FULL, LOWEST  # noqa: E402
 from battleships.rules import CELLS, FLEET  # noqa: E402
 from battleships.scores import statistics  # noqa: E402
 
@@ -136,21 +140,110 @@ def check_themes(window):
 
 
 def check_scores(window, engines):
-    """The list and the chart below it, with and without the scores against engines 1.x."""
-    window._set("hide_v1", False)
+    """The list and the chart below it, for all the scores then for those of each family of engines."""
     dialog, seen = window.show_scores(), []
-    for active in (False, True):
-        dialog.hide_v1.set_active(active)
+    assert dialog.choices["all"].get_active()
+    chances = dialog.random
+    assert abs(sum(chances) - 1) < 1e-9 and dialog.steps[7][0] == 250 and 0.169 < chances[7] < 0.17, chances
+    for shown in ("1.x", "2.x", "all"):
+        dialog.choices[shown].set_active(True)
         rows = [tuple(row) for row in dialog.list]
         points = [row[1] for row in rows]
-        assert points == [row[0] for row in window.scores.scores(not active)]
+        assert points == [row[0] for row in window.scores.scores(shown)]
         assert dialog.steps == statistics(points)[2], "the chart is not that of the list"
         assert dialog.summary.get_text().startswith(f"{len(rows)} battle")
+        assert module.load_settings()["scores"] == shown and dialog.random == chances
         seen.append(Counter(row[5] for row in rows))
-        picture(dialog, f"7-scores-{'v2' if active else 'all'}-{window.game.engine_name}")
+        picture(dialog, f"7-scores-{shown}-{window.game.engine_name}")
+    # What the mouse tells over the bars
+    tips, slot = [], (dialog.chart.get_allocated_width() - 28) / len(dialog.steps)
+    for column in range(len(dialog.steps)):
+        assert dialog._tell_step(dialog.chart, 14 + (column + 0.5) * slot, 0, False, SimpleNamespace(set_text=tips.append))
+    for column, name, chance in (
+        (7, "250 to 299", "16.93"), (16, "700 to 749", "0.0002\u00a0% (2.0 × 10⁻⁴\u00a0%)"),
+        (17, "750 to 799", "3.4 × 10⁻⁶\u00a0%"),
+    ):  # fmt: skip
+        assert tips[column].startswith(f"{name} points\n") and f"\nAt random: {chance}" in tips[column], tips[column]
+    dialog.choices["2.x" if window.game.engine_name[0] == "2" else "1.x"].set_active(True)
     dialog.response(Gtk.ResponseType.CLOSE)
-    assert seen == [Counter({"1.x": 494, **engines}), Counter({"2.2": engines["2.2"]})], seen
-    assert module.load_settings()["hide_v1"] is True
+    new = {name: number for name, number in engines.items() if name[0] == "2"}
+    old = {name: number for name, number in engines.items() if name[0] == "1"}
+    assert seen == [Counter({"1.x": 494, **old}), Counter(new), Counter({"1.x": 494, **engines})], seen
+    # A battle just won is always in the list that follows it
+    for listed in ("1.x", "2.x"):
+        window._set("scores", listed)
+        dialog = window.show_scores(1)
+        assert dialog.choices[listed if listed[0] == window.game.engine_name[0] else "all"].get_active()
+        dialog.response(Gtk.ResponseType.CLOSE)
+        assert module.load_settings()["scores"] == listed, "only this list was to change"
+    window._set("scores", "all")
+
+
+def check_random_battles(window):
+    """They are played in a window of their own, while the scores are shown, then closed."""
+
+    def total():
+        return sum(map(sum, window.scores.random_scores()))
+
+    before = total()
+    scores = window.show_scores()
+    note = scores.random_note.get_text()
+    assert note.startswith("Without any engine: both sides play at random and you start. 62\u00a0% won, 291 points"), note
+    assert "\n10¹⁴ battles run." in note, note
+    button = next(w for w in inside(scores) if isinstance(w, Gtk.Button) and w.get_label() == "Run more random battles…")
+    button.clicked()
+    more = window.random_window
+    assert more.get_visible() and more.get_group() is not scores.get_group(), "the scores keep all the clicks"
+    button.clicked()
+    assert window.random_window is more, "one window is enough"
+    wait(lambda: more.added.any())
+    assert total() == before, "nothing is written so soon"
+    for running in (False, True):  # while there are only a few battles
+        more.pause.clicked()
+        assert more.workers.running is running and all(thread.is_alive() for thread in more.workers.threads) is running
+    before = total() - int(more.added.sum())
+    stored = total()
+    more.saved -= 60
+    wait(lambda: total() > stored)
+    # A score that nobody had seen: it shines, and it is told
+    wait(lambda: more.added.sum() > 10**6)
+    rare = int(np.flatnonzero(more.before[0])[-1])
+    more.before[0, rare] = more.added[0, rare] = 0
+    with more.workers.lock:
+        more.workers.new[0, rare] += 1
+    wait(lambda: more.sparks)
+    assert list(more.sparks) == [rare + LOWEST]
+    settle(0.8)
+    assert f"new: {rare + LOWEST}" in more.titles["collection"].get_text(), more.titles["collection"].get_text()
+    assert more.dots and more.zoom and "magnified" in more.titles["change"].get_text()
+    picture(more, "13-random")
+    scores.response(Gtk.ResponseType.CLOSE)
+    # The battles come by packets, but the counters turn slowly, and never backwards
+    shown, end = [more.shown[-1]], time.monotonic() + 4
+    while time.monotonic() < end:
+        settle(0.05)
+        shown.append(more.shown[-1])
+    assert shown == sorted(shown) and len(set(shown)) > 40 and shown[-1] <= more.added.sum(), shown
+    more.pause.clicked()
+    assert not more.workers.running and more.pause.get_label() == "Continue"
+    added = int(more.added.sum())
+    settle(0.7)
+    assert more.added.sum() == added and total() == before + added
+    settle(2.5)
+    assert more.shown[-1] == added and not more.dots, "the counters stop on the exact numbers"
+    assert "The player wins 62.11" in more.values.get_text(), more.values.get_text()
+    picture(more, "13-random-paused")
+    more.pause.clicked()
+    wait(lambda: more.added.sum() > added)
+    # The numbers of the table have an end
+    more.before[0, 600] += FULL
+    wait(lambda: not more.workers.running)
+    assert "9 × 10¹⁸ battles: the table is full" in more.values.get_text() and not more.pause.get_sensitive()
+    more.destroy()
+    assert window.random_window is None and not more.workers.running
+    assert total() == before + more.added.sum(), "the last battles were lost"
+    # The end of the game ends them too: see check_next_start
+    window.play_random_battles()
 
 
 def check_players(window):
@@ -273,12 +366,15 @@ def check_next_start(window):
     assert size[0] >= 1240 and len(battle[0]["volleys"]) == 2, (size, battle)
     assert b"Carrier" not in unfinished.path().read_bytes() and b"volleys" not in unfinished.path().read_bytes()
     window.settings["delay"] = wanted["delay"]
+    window._set("scores", "2.x")
+    more = window.random_window
     window.close()
     settle(0.3)
+    assert not more.workers.running, "the random battles go on after the end"
     found = next_start()
     assert found["shown"] == wanted, found
     place = found["used"].pop("window")
-    assert found["used"] == wanted | {"hide_v1": True}, found
+    assert found["used"] == wanted | {"scores": "2.x"}, found
     assert place[2:] == [*size, 0] and found["size"] == size, (place, found["size"], size)
     assert {*found["used"], "window"} == set(found["defaults"]), "a preference is not tested"
     assert found["battle"] == battle, "the battle in progress was not found again"
@@ -542,6 +638,7 @@ def main():
         picture(dialog, f"9-{name}")
         dialog.response(Gtk.ResponseType.CLOSE)
         assert not any(w.get_title() == name for w in Gtk.Window.list_toplevels())
+    check_random_battles(window)
     check_next_start(window)
     print(f"Window: five battles played, {len(FLEET)} ships placed by mouse and keyboard, results stored")
 

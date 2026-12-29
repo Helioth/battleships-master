@@ -63,7 +63,27 @@ Only a battle that you win without help has a score, as in the first versions. I
 
 ## High scores
 
-“Scores and statistics” opens the list. Each score tells the version of the engine that was beaten. The 494 scores of versions 1.x are there from the first start. Their dates were never stored; they were won between 1997 and March 2001, without turning the ships. A box hides the scores against engines 1.x; the average and the chart follow the list.
+“Scores and statistics” opens the list. Each score tells the version of the engine that was beaten. The 494 scores of versions 1.x are there from the first start. Their dates were never stored; they were won between 1997 and March 2001, without turning the ships. The list shows all the scores, only those against engines 1.x, or only those against engines 2.x; the average and the bars of the chart follow it.
+
+### Compared with chance
+
+On the chart, the dark line of each score tells how likely it is when **both** sides place their ships and fire at random, and the player starts. No engine takes part, so these figures are the same for versions 1.x and 2.x: they have the same fleet, the same number of shots and the same score, and turning the ships changes nothing when the shots are fired at random. Bars and lines have the same scale: the share of the battles won. The number above a bar counts your battles, the percentage under the chart is the probability at random, and the mouse over a bar shows both. Under 1 %, the probability is also given as a power of ten: 3.4 × 10⁻⁶ % for a score from 750 to 799.
+
+- At random, the player wins 62.1 % of the battles, because they start, with 291 points on average. That is not a low score, since the loser fires at random too. These battles say nothing about the chance to beat an engine.
+- Scores around 500 are more frequent than those around 430: losing no ship is worth 100 points at once.
+- The lowest possible score is −290 and the highest one 948; 1,228 different scores are possible.
+
+The game comes with 10¹⁴ battles already played: the margin of error of each percentage is then 10⁻⁵ % at most. “Run more random battles…” adds to them, for as long as its window is open, even if you close the scores and play. It uses half of the processors, and only when nothing else needs them. From top to bottom, its window shows:
+
+- **the counters**: all the battles, and those of this run, as powers of ten from a million on;
+- **the number of battles won with each score**, by steps of 10 points: each dot that falls is a packet of new ones, and the bright part of the pile is what this run has added;
+- **the scores already seen**, one square each. A new one shines when it comes, but the rarest ones will always be missing: a victory with −290 points comes once in 7 × 10⁶¹ battles;
+- **the probability of each score** before this run. What the run changes is drawn there too, at the same scale: it can hardly be seen;
+- **the change of these probabilities**, magnified until it can be seen. The run begins with a few battles only, then they come faster and faster.
+
+How it works: with shots at random, the place of the ships does not matter. What can happen next only depends on the ships already sunk and on the number of shots received, on each side, so many battles are in the same situation. A small library in C (`random_battles.c`), without any dependency, plays these together, 10¹³ battles at a time: for each volley, random draws tell how many of them lose such or such ships, from the exact probabilities of this volley. The result is as random as if the battles had been played one by one, and it follows the same probabilities, but 10¹³ battles only take 2 × 10⁸ draws: one or two seconds on a recent computer.
+
+The library needs a processor x86-64 with AVX2, and 80 MB of memory while the window is open. On the other processors, NumPy plays the battles one by one, about 10⁷ times more slowly. The numbers of the table can go up to 9 × 10¹⁸ battles: then the window stops. The tests compare the library, NumPy, and battles played with the real rules, with the exact probabilities, computed apart (`tests/random_law.py`).
 
 ## Players and statistics
 
@@ -109,7 +129,7 @@ The limit: the program is open, so its key is too. Someone who writes a program 
 
 | | |
 | --- | --- |
-| `~/.local/share/battleships-master/scores.s3db` | the battles and the high scores |
+| `~/.local/share/battleships-master/scores.s3db` | the battles, the high scores, and the number of random battles won and lost with each score (table `random_score`) |
 | `~/.local/share/battleships-master/unfinished.bsm` | the battle in progress, encrypted since it holds the enemy fleet |
 | `~/.config/battleships-master/settings.json` | the preferences and the place of the window |
 | `~/.cache/battleships-master/` | the sounds, made again if needed |

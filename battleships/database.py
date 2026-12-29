@@ -3,6 +3,10 @@
 Everything that is known of a battle comes from its record, the list of all its volleys
 (``Game.record``). The columns beside it only avoid playing it again each time. The scores of
 versions 1.x are there too, without a record: only the points and the name were stored then.
+
+The table ``random_score`` is about something else: battles where both sides play at random and the
+player starts (``random_battles.py``). For each score: how many were won by the player with it, and how
+many were lost, the computer having this score. The sum of both columns is the number of battles.
 """
 
 from __future__ import annotations  # for Python 3.9
@@ -17,10 +21,13 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .game import COMPUTER, PLAYER, WON, replay
+from .random_battles import starting_counts
 
 HISTORY = Path(__file__).with_name("history.sco")
 OLD = "1.x"  # version of the engine of the scores of versions 1.x
-LAYOUT = 4
+LAYOUT = 5
+# The scores that can be listed, by the engine that was beaten
+LISTS = {"all": "%", "1.x": "1.%", "2.x": "2.%"}
 
 
 class Battle(NamedTuple):
@@ -90,10 +97,13 @@ class Database:
         with self._open() as base:
             layout = base.execute("PRAGMA user_version").fetchone()[0]
             if layout < LAYOUT:
-                self._create(base, layout)
+                base.execute("BEGIN")
+                if layout < 4:
+                    self._create_battles(base, layout)
+                self._create_random_scores(base)
+                base.execute(f"PRAGMA user_version = {LAYOUT}")
 
-    def _create(self, base, layout):
-        base.execute("BEGIN")
+    def _create_battles(self, base, layout):
         if layout == 0:
             # First start: the scores of versions 1.10 to 1.23. Their dates were not kept.
             old = [(points, name, None, OLD, None, None) for points, name in read_sco(HISTORY)]
@@ -116,7 +126,15 @@ class Database:
                 # The first layout kept the version of the game: 2.0.0
                 engine = OLD if engine == OLD else ".".join(engine.split(".")[:2])
                 self._insert(base, Battle(name, date, engine, WON, 0, points, None, None, None, None))
-        base.execute(f"PRAGMA user_version = {LAYOUT}")
+
+    @staticmethod
+    def _create_random_scores(base):
+        """Every score between the lowest and the highest ones, with the battles already played for the game."""
+        base.execute(
+            "CREATE TABLE random_score (score INTEGER PRIMARY KEY,"
+            " won INTEGER NOT NULL, lost INTEGER NOT NULL)"  # by the player, who starts
+        )
+        base.executemany("INSERT INTO random_score VALUES (?, ?, ?)", starting_counts())
 
     def _open(self):
         return closing_transaction(sqlite3.connect(self.path, timeout=10))
@@ -139,18 +157,24 @@ class Database:
         with self._open() as base:
             return sum(self._insert(base, battle) for battle in battles)
 
+    def add_random(self, won, lost, lowest):
+        """Adds random battles: how many were won, and lost, with each score, from the lowest one."""
+        rows = [(a, b, score) for score, (a, b) in enumerate(zip(won, lost), lowest) if a or b]
+        with self._open() as base:
+            base.executemany(
+                "UPDATE random_score SET won = won + ?, lost = lost + ? WHERE score = ?",
+                rows,
+            )
+
     # ------------------------------------------------------------------ reading
 
-    def scores(self, with_v1=True):
-        """(points, player, date or None, version of the engine), the best first.
-
-        ``with_v1``: keep the scores won against engines 1.x.
-        """
+    def scores(self, engines="all"):
+        """(points, player, date or None, version of the engine), the best first. ``engines``: see LISTS."""
         with self._open() as base:
             return base.execute(
                 "SELECT points, player, date, engine FROM battle WHERE points IS NOT NULL"
-                " AND (? OR engine NOT LIKE '1.%') ORDER BY points DESC, id",
-                (with_v1,),
+                " AND engine LIKE ? ORDER BY points DESC, id",
+                (LISTS[engines],),
             ).fetchall()
 
     def battles(self, player=None):
@@ -168,6 +192,12 @@ class Database:
         with self._open() as base:
             rows = base.execute("SELECT points FROM battle WHERE engine = ? AND player = ?", (OLD, player))
             return [points for (points,) in rows]
+
+    def random_scores(self):
+        """For each score, from the lowest one: random battles won by the player with it, by the computer with it."""
+        with self._open() as base:
+            rows = base.execute("SELECT won, lost FROM random_score ORDER BY score").fetchall()
+        return [list(column) for column in zip(*rows)]
 
     def last_player(self):
         with self._open() as base:

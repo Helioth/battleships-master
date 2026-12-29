@@ -36,7 +36,7 @@ The rules and both histories can also be read in the game, in its **menu**.
 
 ## Tests
 
-`./run_tests.sh` runs everything in about half a minute: probabilities against a plain enumeration, engine 1.22 against volleys of the original program, score against its results, rules, statistics and ratings, exchange of battles with modified files and false battles, updates from a repository on the disk, and whole battles played in the real window on a virtual screen (`xvfb-run` and `dbus-run-session`).
+`./run_tests.sh` runs everything in less than a minute: probabilities against a plain enumeration, engine 1.22 against volleys of the original program, score against its results, random battles against their exact probabilities, rules, statistics and ratings, exchange of battles with modified files and false battles, updates from a repository on the disk, and whole battles played in the real window on a virtual screen (`xvfb-run` and `dbus-run-session`).
 
 `tests/distributions.sh` installs the game in containers of other distributions, plays whole games there and removes it (Docker; several hundred MB to download).
 

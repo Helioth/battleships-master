@@ -16,7 +16,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 from . import TITLE  # noqa: E402
 from .appearance import THEMES, Appearance  # noqa: E402
 from . import exchange, unfinished  # noqa: E402
-from .database import Database  # noqa: E402
+from .database import LISTS, Database  # noqa: E402
 from .engine import Engine  # noqa: E402
 from .engines import DEFAULT, ENGINES, OFFERED  # noqa: E402
 from .game import COMPUTER, PLAYER, Game  # noqa: E402
@@ -24,6 +24,7 @@ from .information import HISTORIES, ICON, AboutDialog, show_help, show_history  
 from .players import rating as player_rating  # noqa: E402
 from .preferences import Preferences  # noqa: E402
 from .rules import FLEET, SHOTS_PER_SHIP, SIZE, around, cell, position, random_fleet, ship_at  # noqa: E402
+from .random_window import RandomWindow  # noqa: E402
 from .score_window import ScoresDialog, count  # noqa: E402
 from .scores import BEST, rank, rating, total  # noqa: E402
 from .sea_view import FleetView, Legend, SeaView  # noqa: E402
@@ -38,7 +39,7 @@ DEFAULTS = {
     "first": PLAYER,
     "delay": 1,
     "show_ships": True,
-    "hide_v1": False,
+    "scores": "all",  # those that the list of the high scores shows
     "window": [],  # left, top, width, height, and 1 if it fills the screen
 }
 STYLE = b"""
@@ -47,7 +48,7 @@ STYLE = b"""
 """
 SEAS = {PLAYER: "Your sea", COMPUTER: "Enemy sea"}
 HIDDEN = Gdk.WindowState.ICONIFIED | Gdk.WindowState.WITHDRAWN
-CHOICES = {"theme": THEMES, "engine": OFFERED, "first": (PLAYER, COMPUTER)}
+CHOICES = {"theme": THEMES, "engine": OFFERED, "first": (PLAYER, COMPUTER), "scores": LISTS}
 
 def ship_names(numbers):
     """“Carrier”, “2 Destroyers and Corvette”…"""
@@ -100,6 +101,7 @@ class Window(Gtk.ApplicationWindow):
             self.thinker.submit(ENGINES[DEFAULT].make, 0),
         ]
         self.timer = 0
+        self.score_list = self.random_window = None
         self.stage = "placing"  # then "aiming", "firing" and "over"
         style = Gtk.CssProvider()
         style.load_from_data(STYLE)
@@ -839,7 +841,7 @@ class Window(Gtk.ApplicationWindow):
         """The score of the battle that was just won, among the others."""
         parts = self.game.score()
         points = total(parts)
-        rows = self.scores.scores(self._with_v1())
+        rows = self.scores.scores(self._listed())
         dialog = Gtk.Dialog(title="You won!", transient_for=self, modal=True)
         dialog.add_buttons("Close", Gtk.ResponseType.CLOSE, "High scores", Gtk.ResponseType.OK)
         dialog.set_default_response(Gtk.ResponseType.OK)
@@ -863,14 +865,31 @@ class Window(Gtk.ApplicationWindow):
         if answer == Gtk.ResponseType.OK:
             self.show_scores(points)
 
-    def _with_v1(self):
-        """A score against an engine that the list hides is still shown with the others."""
-        return not self.settings["hide_v1"] or bool(self.game and self.game.engine_name.startswith("1."))
+    def _listed(self):
+        """The scores to show after a battle: all of them if the list would leave out the new one."""
+        chosen = self.settings["scores"]
+        return chosen if chosen[0] == self.game.engine_name[0] else "all"
 
     def show_scores(self, mine=None):
         """``mine``: points of the battle just won, shown in the list."""
-        hidden = self.settings["hide_v1"] if mine is None else not self._with_v1()
-        return ScoresDialog(self, self.scores, self.settings, self._set, hidden, mine)
+        listed = self.settings["scores"] if mine is None else self._listed()
+        self.score_list = ScoresDialog(
+            self, self.scores, self.settings, self._set, self.play_random_battles, listed, mine
+        )
+        self.score_list.connect("destroy", lambda *_: setattr(self, "score_list", None))
+        return self.score_list
+
+    def play_random_battles(self):
+        """In a window of its own, that goes on when the scores are closed."""
+        if self.random_window is None:
+            self.random_window = RandomWindow(self.scores, self._random_battles_added, self.get_icon())
+            self.random_window.connect("destroy", lambda *_: setattr(self, "random_window", None))
+        self.random_window.present()
+        return self.random_window
+
+    def _random_battles_added(self):
+        if self.score_list:
+            self.score_list.fill_random()
 
     # ------------------------------------------------------------------ end
 
@@ -891,6 +910,8 @@ class Window(Gtk.ApplicationWindow):
             GLib.source_remove(self.moving)
         self.settings["window"] = self.place
         self._store_settings()
+        if self.random_window:
+            self.random_window.destroy()
         self.game = None
         self.thinker.shutdown(wait=False)
 
