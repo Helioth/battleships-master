@@ -1,6 +1,7 @@
 """One game between the player and the computer, without any display."""
 
 import random
+from functools import cached_property
 
 from .engines import DEFAULT, ENGINES
 from .rules import CELLS, SHOTS_PER_SHIP, Sea
@@ -15,13 +16,20 @@ class Game:
         rng = random.Random(seed)
         self.engine_name = engine
         self.seas = {PLAYER: Sea(player_fleet), COMPUTER: Sea(computer_fleet or ENGINES[engine].fleet(rng))}
-        self.engine = ENGINES[engine].make(rng.getrandbits(64))
+        self.engine_seed = rng.getrandbits(64)
         self.first = first
         self.turn = first
         self.turns = {PLAYER: 0, COMPUTER: 0}
         self.winner = None
         self.volleys = []  # all of them, one side after the other
         self.assisted = False  # the player was shown where the enemy ships may be: no score
+
+    @cached_property
+    def engine(self):
+        """Made when the computer first thinks, not with the battle: preparing its tables takes a while."""
+        engine = ENGINES[self.engine_name].make(self.engine_seed)
+        engine.turn = self.turns[COMPUTER]
+        return engine
 
     @staticmethod
     def enemy(side):
@@ -102,5 +110,4 @@ def replay(record, seed=0):
     for cells in record["volleys"]:
         game.fire(game.turn, cells)
     game.assisted = record.get("assisted") is True
-    game.engine.turn = game.turns[COMPUTER]
     return game

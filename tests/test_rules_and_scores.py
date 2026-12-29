@@ -123,6 +123,10 @@ class Course(unittest.TestCase):
             game.fire(side, cells)
         return game
 
+    def test_starts_at_once(self):
+        """The window makes the battle, and would freeze while the tables of the engine are prepared."""
+        self.assertNotIn("engine", vars(Game(random_fleet(random.Random(1)))))
+
     def test_turns_and_end(self):
         for first in (PLAYER, COMPUTER):
             game = self.play(first, 5)

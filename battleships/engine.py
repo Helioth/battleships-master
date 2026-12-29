@@ -60,12 +60,10 @@ class _Tables:
             self.words[kind] = slice(total, total + size)
             total += size
         self.total = total * 64
-        halo = np.zeros((self.total, CELLS + 1), bool)
         self.cells = np.full((self.total, max(map(len, SHAPES.values()))), CELLS, np.int16)
         self.real = np.zeros(self.total, bool)
         for kind in KINDS:
             for number, ship in enumerate(lists[kind], self.words[kind].start * 64):
-                halo[number, list(around(ship))] = True
                 self.cells[number, : len(ship)] = sorted(ship)
                 self.real[number] = True
         self.length = (self.cells < CELLS).sum(axis=1)
@@ -74,19 +72,22 @@ class _Tables:
             for kind in KINDS
             for number, ship in enumerate(lists[kind], self.words[kind].start * 64)
         }
-        self.halo = halo
         # apart[room, a], bit b: ships a and b can be in the same sea, with this room between them,
         # besides the free cell of the rules
         self.apart = np.zeros((ROOM + 1, self.total, self.total // 64), np.uint64)
+        zone = np.zeros((self.total, CELLS + 1), bool)
+        zone[np.arange(self.total)[:, None], self.cells] = True
+        zone[:, CELLS] = False
         for room in range(ROOM + 1):
-            touching = np.zeros((self.total, self.total), bool)
-            for part in self.cells.T:
-                touching |= halo[:, part]
-            self.apart[room] = _pack(~touching)
-            # The cells around each cell of the halo
-            sea = np.pad(halo[:, :CELLS].reshape(-1, SIZE, SIZE), ((0, 0), (1, 1), (1, 1)))
+            # The zone of each ship grows by one cell all around
+            sea = np.pad(zone[:, :CELLS].reshape(-1, SIZE, SIZE), ((0, 0), (1, 1), (1, 1)))
             wider = [sea[:, y : y + SIZE, x : x + SIZE] for y in range(3) for x in range(3)]
-            halo = np.pad(np.any(wider, axis=0).reshape(-1, CELLS), ((0, 0), (0, 1)))
+            zone = np.pad(np.any(wider, axis=0).reshape(-1, CELLS), ((0, 0), (0, 1)))
+            if room == 0:
+                self.halo = zone
+            # near[cell], bit b: this cell is in the zone of ship b
+            near = _pack(np.ascontiguousarray(zone.T))
+            self.apart[room] = ~np.bitwise_or.reduce(near[self.cells], axis=1)
 
 
 def _pack(flags):

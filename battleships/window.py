@@ -94,7 +94,11 @@ class Window(Gtk.ApplicationWindow):
         self.sound = Sound()
         self.rng = random.Random(seed)
         self.thinker = ThreadPoolExecutor(1)
-        self.thinker.submit(ENGINES[DEFAULT].make)  # prepares the tables of the engine before the first battle
+        # Before the first battle: the encryption that saves it, and the tables of the engine
+        self.prepared = [
+            self.thinker.submit(exchange.encrypted, []),
+            self.thinker.submit(ENGINES[DEFAULT].make, 0),
+        ]
         self.timer = 0
         self.stage = "placing"  # then "aiming", "firing" and "over"
         style = Gtk.CssProvider()

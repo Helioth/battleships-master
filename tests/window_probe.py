@@ -400,6 +400,9 @@ def main():
     own, enemy = window.views[PLAYER], window.views[COMPUTER]
     window._set("shots", False)
     check_themes(window)
+    wait(lambda: all(future.done() for future in window.prepared))
+    failures = [future.exception() for future in window.prepared]
+    assert not any(failures), f"the first battle was not prepared: {failures}"
 
     # Placing, with the mouse then with the keyboard
     window._set("delay", 1)

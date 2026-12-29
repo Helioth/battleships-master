@@ -2,6 +2,10 @@
 
 The engine that chooses the shots of the computer has its own history: [docs/ENGINE_HISTORY.md](docs/ENGINE_HISTORY.md).
 
+## Version 2.2.1 — December 2026
+
+- Fixed: the window froze, for up to several seconds, when the first battle started. The computer now prepares itself while you place your ships. It plays exactly as before.
+
 ## Version 2.2.0 — December 2026
 
 - **The ships of the computer are harder to guess.** Engine 2.1 put them near the edges so often that a player who knew it could find them sooner. The new engine 2.2 hides them so that knowing how it does hardly helps.
