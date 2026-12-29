@@ -23,6 +23,7 @@
  *     gcc -O2 -mavx2 -mfma -mtune=generic -ffp-contract=off -ffreestanding -nostdlib -shared -fPIC -fvisibility=hidden -s -Wall -Wextra random_battles.c -o random_battles-x86_64.so
  */
 
+#define _MM_MALLOC_H_INCLUDED  // immintrin.h would ask for a header of the C library, of no use here
 #include <immintrin.h>
 #include <stdint.h>
 

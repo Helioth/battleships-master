@@ -280,7 +280,7 @@ class RandomWindow(Gtk.Window):
             f"{low} to {min(low + BAR - 1, HIGHEST)} points\n"
             f"Battles won: {powers(all_[bar])}, {powers(self.goal[bar])} of them by this run\n"
             f"Probability before this run: {probability(before, 7)}\nProbability now: {probability(now, 7)}\n"
-            f"Change: {'+' * (now > before)}{powers(100 * (now - before), 2)}%"
+            f"Change: {'+' if now > before else ''}{powers(100 * (now - before), 2)}%"
         )
         tooltip.set_text(text.replace("%", "\u00a0%").replace("-", "\u2212"))
         return True
@@ -488,7 +488,7 @@ class RandomWindow(Gtk.Window):
         if self.zoom:
             self._numbers(
                 widget, context, middle, self.zoom / 100, height - 6,
-                lambda number: f"{'+' * (number > 0)}{powers(number, zeros=False)}\u00a0%",
+                lambda number: f"{'+' if number > 0 else ''}{powers(number, zeros=False)}\u00a0%",
             )  # fmt: skip
             context.set_source_rgb(*colours(widget)[2])
             self._bars(widget, context, self._change() * self.zoom, middle)

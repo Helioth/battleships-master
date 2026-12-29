@@ -9,11 +9,7 @@ images=("$@")
     archlinux:latest alpine:latest ghcr.io/void-linux/void-glibc-full:latest
 )
 logs="$(mktemp -d)"
-number=90
-while [[ -e /tmp/.X11-unix/X$number ]]; do (( number++ )); done
-Xvfb ":$number" -screen 0 1366x768x24 -ac -nolisten tcp >/dev/null 2>&1 &
-screen=$!
-trap 'kill $screen; rm -rf "$logs"' EXIT
+trap 'kill "${screens[@]}"; rm -rf "$logs"' EXIT
 
 # shellcheck disable=SC2016
 STEPS='
@@ -37,14 +33,22 @@ sh $game/install.sh --uninstall
 test ! -e $entry && test ! -e $game && echo INSTALLED, PLAYED AND REMOVED
 '
 one() {
-    local image="$1" log="$logs/$2" known=0
+    local image="$1" log="$logs/$2" screen="$3" known=0
     docker image inspect "$image" >/dev/null 2>&1 && known=1
-    timeout 900 docker run --rm --network host -e DISPLAY=":$number" -e PYTHONDONTWRITEBYTECODE=1 \
+    timeout 900 docker run --rm --network host -e DISPLAY=":$screen" -e PYTHONDONTWRITEBYTECODE=1 \
         -v /tmp/.X11-unix:/tmp/.X11-unix -v "$PWD:/game:ro" "$image" sh -c "$STEPS" >"$log" 2>&1
     echo $? >"$log.status"
     (( known )) || docker image rm "$image" >/dev/null 2>&1
 }
-for index in "${!images[@]}"; do one "${images[index]}" "$index" & jobs+=($!); done
+number=90
+for index in "${!images[@]}"; do
+    # One virtual screen for each: on the same one, the windows would hide each other
+    while [[ -e /tmp/.X11-unix/X$number ]]; do (( number++ )); done
+    Xvfb ":$number" -screen 0 1366x768x24 -ac -nolisten tcp >/dev/null 2>&1 &
+    screens+=($!)
+    one "${images[index]}" "$index" "$number" & jobs+=($!)
+    (( number++ ))
+done
 wait "${jobs[@]}"
 failed=0
 for index in "${!images[@]}"; do

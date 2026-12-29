@@ -279,7 +279,7 @@ def powers(number, digits=3, zeros=True):
 
     The other ones are rounded to a whole number.
     """
-    sign, number = "\u2212" * (number < 0), abs(number)
+    sign, number = "\u2212" if number < 0 else "", abs(number)
     rounded, exponent = f"{number:.{digits - 1}e}".split("e")
     if number < 10**6 and int(exponent) >= 0:
         return f"{sign}{number:,.0f}"

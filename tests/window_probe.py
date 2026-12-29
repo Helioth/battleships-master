@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import warnings
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,7 +28,7 @@ gtk.parent.mkdir(parents=True)
 gtk.write_text("[Settings]\ngtk-theme-name=Adwaita\ngtk-application-prefer-dark-theme=1\n")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from battleships import VERSION, YEARS, unfinished, update  # noqa: E402
+from battleships import VERSION, YEARS, random_window, unfinished, update  # noqa: E402
 from battleships import window as module  # noqa: E402
 from battleships.appearance import is_dark  # noqa: E402
 from battleships.database import Database  # noqa: E402
@@ -38,6 +39,17 @@ from battleships.scores import statistics  # noqa: E402
 
 Gtk, Gdk, GLib = module.Gtk, module.Gdk, module.GLib
 PICTURES = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+
+
+def failed(*error):
+    """GTK only prints the errors of what it calls, then goes on: here, they end the tests."""
+    sys.__excepthook__(*error)
+    sys.stderr.flush()
+    os._exit(1)
+
+
+sys.excepthook = failed
+warnings.filterwarnings("error", category=DeprecationWarning, module="battleships")  # tomorrow's errors
 
 
 def wait(condition, limit=30):
@@ -232,6 +244,14 @@ def check_random_battles(window):
     settle(2.5)
     assert more.shown[-1] == added and not more.dots, "the counters stop on the exact numbers"
     assert "The player wins 62.11" in more.values.get_text(), more.values.get_text()
+    # What the mouse tells over the bars
+    tips, chart = [], more.areas["pile"]
+    left, step = random_window.LEFT, random_window.BAR * more._scale(chart)
+    for bar in range(len(more.old)):
+        assert more._tell(chart, left + (bar + 0.5) * step, 0, False, SimpleNamespace(set_text=tips.append))
+    assert tips[0].startswith("−314 to −305 points\nBattles won: 0, 0 of them") and "never seen" in tips[0], tips[0]
+    assert "\nProbability now: 3.525" in tips[60] and "\nProbability now: 8.7 × 10⁻⁸\u00a0%" in tips[110], tips
+    assert tips[60].split("\nChange: ")[1][0] in "+\u2212" and " × 10⁻" in tips[60], tips[60]
     picture(more, "13-random-paused")
     more.pause.clicked()
     wait(lambda: more.added.sum() > added)
