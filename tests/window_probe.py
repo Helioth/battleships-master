@@ -329,7 +329,8 @@ def check_reset(window):
     # The next run is much larger than what it is added to: the pile stays in its chart
     wait(lambda: more.added.sum() > 20 * found)
     settle(0.5)
-    assert (more.old + more.shown[:-1]).max() <= more._full_pile() * more.top
+    pile, room = (more.old + more.shown[:-1]).max(), more._full_pile() * more.top
+    assert pile <= room * (1 + 1e-9), (pile, room)  # both are rounded
     # While they are running, and the table is full
     reset = next(w for w in inside(more) if isinstance(w, Gtk.Button) and w.get_label() == "Reset statistics")
     more.before[0, 600] += FULL
