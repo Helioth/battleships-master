@@ -6,6 +6,7 @@
 import json
 import os
 import random
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,9 @@ import warnings
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
+import cairo
 import numpy as np
 
 HOME = tempfile.TemporaryDirectory(prefix="battleships-probe-")
@@ -262,6 +265,88 @@ def check_random_battles(window):
     more.destroy()
     assert window.random_window is None and not more.workers.running
     assert total() == before + more.added.sum(), "the last battles were lost"
+    # The end of the game ends them too: see check_next_start
+    window.play_random_battles()
+
+
+def check_reset(window):
+    """The random battles are erased after a confirmation, and nothing else is."""
+
+    def total():
+        return sum(map(sum, window.scores.random_scores()))
+
+    def answer(response):
+        reset.clicked()
+        settle(0.3)
+        assert more.question.get_visible() and more.question.get_group() is more.get_group()
+        more.question.response(response)
+        assert more.question is None
+
+    more, kept = window.random_window, (window.scores.scores(), window.scores.battles())
+    reset = next(w for w in inside(more) if isinstance(w, Gtk.Button) and w.get_label() == "Reset statistics")
+    wait(lambda: more.added.any())
+    scores = window.show_scores()
+    before, workers = total(), more.workers
+    reset.clicked()
+    settle(0.3)
+    text = more.question.props.secondary_text
+    assert "All of them will be erased, " in text and "10¹⁴ so far" in text and "scores are kept" in text, text
+    picture(more.question, "14-reset")
+    more.question.response(Gtk.ResponseType.CANCEL)
+    assert more.workers is workers and workers.running and total() >= before and more.before.any()
+    # An error of the database: nothing changes
+    with mock.patch.object(window.scores, "reset_random", side_effect=sqlite3.OperationalError("locked")):
+        answer(Gtk.ResponseType.OK)
+    assert "Not reset: locked" in more.values.get_text(), more.values.get_text()
+    assert more.workers is workers and workers.running and more.before.any() and total() >= before
+    # While they are paused: everything is empty, and can be drawn
+    more.pause.clicked()
+    answer(Gtk.ResponseType.OK)
+    assert not workers.running and not more.workers.running and more.pause.get_label() == "Continue"
+    assert total() == 0 and not more.before.any() and not more.added.any() and not more.sparks and not more.dots
+    assert more.values.get_text().startswith("No battle won yet\n"), more.values.get_text()
+    picture(more, "14-reset-empty")
+    assert "\nNo battle won yet" in scores.random_note.get_text(), scores.random_note.get_text()
+    assert not any(scores.random)
+    scores.steps = [(low, 0) for low, _ in scores.steps]  # nor any high score
+    scores._draw_steps(scores.chart, cairo.Context(cairo.ImageSurface(cairo.Format.ARGB32, 800, 200)))
+    scores.response(Gtk.ResponseType.CLOSE)
+    # They begin again from a single one; everything is found again at the next opening
+    more.pause.clicked()
+    wait(lambda: more.added[0].any())
+    assert more.added.sum() < 1000, "the first battles come one by one"
+    assert "everything is new" in more.titles["change"].get_text(), more.titles["change"].get_text()
+    assert "from this run alone" in more.titles["probability"].get_text()
+    wait(lambda: more.added.sum() >= 1000)
+    more.refresh()
+    assert "± " in more.values.get_text() and "less than before" not in more.values.get_text()
+    picture(more, "14-reset-again")
+    more.destroy()
+    found = total()
+    assert found == more.added.sum()
+    more = window.play_random_battles()
+    assert more.before.sum() == found
+    # The next run is much larger than what it is added to: the pile stays in its chart
+    wait(lambda: more.added.sum() > 20 * found)
+    settle(0.5)
+    assert (more.old + more.shown[:-1]).max() <= more._full_pile() * more.top
+    # While they are running, and the table is full
+    reset = next(w for w in inside(more) if isinstance(w, Gtk.Button) and w.get_label() == "Reset statistics")
+    more.before[0, 600] += FULL
+    wait(lambda: not more.workers.running)
+    assert not more.pause.get_sensitive()
+    answer(Gtk.ResponseType.OK)
+    assert total() == 0 and more.pause.get_sensitive() and not more.workers.running
+    more.pause.clicked()
+    wait(lambda: more.added.any())
+    answer(Gtk.ResponseType.OK)
+    assert more.workers.running and more.pause.get_label() == "Pause" and more.added.sum() < 1000
+    assert (window.scores.scores(), window.scores.battles()) == kept, "these were not to be erased"
+    # The question does not outlive its window
+    reset.clicked()
+    question = more.question
+    more.destroy()
+    assert not question.get_visible() and window.random_window is None
     # The end of the game ends them too: see check_next_start
     window.play_random_battles()
 
@@ -659,6 +744,7 @@ def main():
         dialog.response(Gtk.ResponseType.CLOSE)
         assert not any(w.get_title() == name for w in Gtk.Window.list_toplevels())
     check_random_battles(window)
+    check_reset(window)
     check_next_start(window)
     print(f"Window: five battles played, {len(FLEET)} ships placed by mouse and keyboard, results stored")
 

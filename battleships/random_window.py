@@ -34,6 +34,8 @@ FALL = 1.1  # seconds that a dot takes to fall
 SPARK = 2.5  # seconds during which a new score shines
 DIGIT, RAISED = (25, 38), (16, 25)  # tiles of the counters, and of their powers of ten
 DOTS = 100  # falling in a second, at most
+FEW = 1000  # battles: under this number, a margin of error means nothing
+LEAST = 10  # battles that the pile can hold, at least
 
 
 def colours(widget):
@@ -75,11 +77,24 @@ class RandomWindow(Gtk.Window):
         self.windows = Gtk.WindowGroup()
         self.windows.add_window(self)
         self.database, self.changed = database, changed
-        self.before = np.array(database.random_scores(), np.int64)
+        self.rng = np.random.default_rng()
+        self.drawn = self.changes = 0.0
+        self.question = None  # the confirmation of the reset, while it is asked
+        self._begin()
+        self._build()
+        self.refresh()
+        self.timer = GLib.timeout_add(250, self._tick)
+        self.add_tick_callback(self._animate)
+        self.connect("destroy", self._closed)
+        self._pause()  # that is: go
+        self.show_all()
+
+    def _begin(self):
+        """A new run, without any battle yet, on top of those of the database."""
+        self.before = np.array(self.database.random_scores(), np.int64)
         self.added, self.unsaved = np.zeros(SHAPE, np.int64), np.zeros(SHAPE, np.int64)
         self.spent, self.last, self.saved = 0.0, time.monotonic(), time.monotonic()
         self.workers = Workers(gently=True)
-        self.rng = np.random.default_rng()
         self.speed = 0.0  # battles per second, lately
         # The battles come by large packets: the drawings show each of them little by little, until the next one.
         # Battles of this run won in each bar, then all its battles: shown now, when the last packet came, in the end
@@ -88,15 +103,8 @@ class RandomWindow(Gtk.Window):
         self.dots, self.waiting, self.dot = [], 0.0, 1  # (bar, place in it, start); battles still to show; those of a dot
         self.sparks = {}  # new score: when it was found
         self.top, self.zoom = 1.25, None  # scales of the pile and of the changes
-        self.drawn = self.changes = 0.0
         self.old = by_bars(self.before[0]).astype(float)
-        self._build()
-        self.refresh()
-        self.timer = GLib.timeout_add(250, self._tick)
-        self.add_tick_callback(self._animate)
-        self.connect("destroy", self._closed)
-        self._pause()  # that is: go
-        self.show_all()
+        self.failure = ""
 
     def _build(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, border_width=12)
@@ -127,16 +135,18 @@ class RandomWindow(Gtk.Window):
             self.areas[name].connect("query-tooltip", self._tell)
         bottom = Gtk.Box(spacing=8, margin_top=6)
         self.values = Gtk.Label(xalign=0, margin_start=EDGE)
+        reset = Gtk.Button(label="Reset statistics", valign=Gtk.Align.CENTER)
+        reset.connect("clicked", lambda *_: self._ask_reset())
         self.pause = Gtk.Button(valign=Gtk.Align.CENTER)
         self.pause.set_size_request(90, -1)
         self.pause.connect("clicked", lambda *_: self._pause())
         close = Gtk.Button(label="Close", valign=Gtk.Align.CENTER)
         close.connect("clicked", lambda *_: self.destroy())
         bottom.pack_start(self.values, True, True, 0)
+        bottom.pack_start(reset, False, False, 0)
         bottom.pack_start(self.pause, False, False, 0)
         bottom.pack_start(close, False, False, 0)
         box.pack_start(bottom, False, False, 0)
-        self.failure = ""
 
     # ------------------------------------------------------------------ battles
 
@@ -219,6 +229,48 @@ class RandomWindow(Gtk.Window):
             self.refresh()
         return GLib.SOURCE_CONTINUE
 
+    def _ask_reset(self):
+        """The battles go on behind the question, and so does the game: nothing waits for the answer."""
+        battles = int(self.before.sum()) + int(self.added.sum())
+        self.question = Gtk.MessageDialog(
+            transient_for=self, modal=True, destroy_with_parent=True, message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.NONE, text="Reset the statistics of the random battles?",
+            secondary_text=f"All of them will be erased, {powers(battles)} so far, even those that came with the game. "
+            "The count starts again from 0. This cannot be undone.\n\n"
+            "Your own battles and your high scores are kept.",
+        )  # fmt: skip
+        self.question.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        yes = self.question.add_button("Reset", Gtk.ResponseType.OK)
+        yes.get_style_context().add_class("destructive-action")
+        self.question.set_default_response(Gtk.ResponseType.CANCEL)
+        self.question.connect("response", self._answered)
+        self.question.show()
+
+    def _answered(self, question, answer):
+        question.destroy()
+        self.question = None
+        if answer == Gtk.ResponseType.OK:
+            self.reset()
+
+    def reset(self):
+        """Erases every battle, then goes on from nothing if battles were being played."""
+        running = self.workers.running
+        self.workers.stop()
+        try:
+            self.database.reset_random()
+        except sqlite3.Error as error:
+            self.failure = f"Not reset: {error}"
+        else:
+            self._begin()
+            self.changed()
+        if running:
+            self._pause()  # that is: go on
+        else:
+            self.pause.set_sensitive(not self._full())
+            self.refresh()
+        for area in self.areas.values():
+            area.queue_draw()
+
     def _closed(self, *_):
         GLib.source_remove(self.timer)
         self.workers.stop()
@@ -235,34 +287,45 @@ class RandomWindow(Gtk.Window):
         total = self.before + self.added
         found, added = figures(total), int(self.added.sum())
         possible = SHAPE[1] - len(IMPOSSIBLE)
+        first = not self.before[0].any()  # nothing to compare this run with
+        times = self.zoom / self._probabilities()[2] if self.zoom else 1
+        small = "" if times < 10 else ": too little to be seen here, magnified below"
         texts = {
             "pile": f"<b>Number of battles won with each score</b>   {old} already recorded   {new} added by this run",
             "collection": f"<b>Scores already seen</b>   {found.seen if found else 0:,} of {possible:,} possible",
-            "probability": f"<b>Probability of each score</b>   {old} before this run   "
-            f"{new} what this run changes: too little to be seen here, magnified below",
-            "change": f"<b>Change of the probability of each score</b>   {new} above 0: more likely than before this run, "
-            "below: less likely",
+            "probability": "<b>Probability of each score</b>   "
+            + (f"{new} from this run alone" if first else f"{old} before this run   {new} what this run changes{small}"),
+            "change": "<b>Change of the probability of each score</b>   "
+            + (
+                "everything is new: no battle won was recorded before this run"
+                if first
+                else f"{new} above 0: more likely than before this run, below: less likely"
+            ),
         }
         if self.workers.running and added:
             texts["pile"] += f'   <span foreground="{bright}">●</span> {powers(self.dot)} battle{"s" * (self.dot > 1)}'
         if self.sparks:
             names = [f"{score:,}" for score in list(self.sparks)[-5:]]
             texts["collection"] += f"   {new} new: {', '.join(names)}{'…' if len(self.sparks) > 5 else ''}"
-        if self.zoom:
-            times = float(f"{self.zoom / self._probabilities()[2]:.2g}")
-            texts["change"] += f"   <b>magnified {powers(times, 2)} times</b>"
+        if times >= 2 and not first:
+            texts["change"] += f"   <b>magnified {powers(float(f'{times:.2g}'), 2)} times</b>"
         for name, text in texts.items():
             self.titles[name].set_markup(f"<small>{text}</small>".replace(">-", ">\u2212").replace(" -", " \u2212"))
         lines = []
         if found:
             sure = max(1, int(math.log10(found.battles) / 2) - 2)  # decimals: they come with the battles
             lines.append(f"The player wins {found.won:.{sure}%}, with {found.average:.{sure - 1}f} points on average")
-        errors = [max(share.error for share in shares(counts)) for counts in (self.before, total)]
-        less = errors[0] / errors[1]
-        lines.append(
-            f"Margin of error of the chart of the scores: ± {powers(100 * errors[1], 2)}%"
-            + f", {less:,.2f} times less than before" * (less >= 1.01)
-        )
+        else:
+            lines.append("No battle won yet")
+        if found and found.battles >= FEW:
+            errors = [max(share.error for share in shares(counts)) for counts in (self.before, total)]
+            less = 1 if first else errors[0] / errors[1]
+            lines.append(
+                f"Margin of error of the chart of the scores: ± {powers(100 * errors[1], 2)}%"
+                + (f", {less:,.2f} times less than before" if less >= 1.01 else "")
+            )
+        else:
+            lines.append("Margin of error of the chart of the scores: not known with so few battles")
         if self._full():
             lines.append(f"{powers(FULL, zeros=False)} battles: the table is full")
         else:
@@ -298,6 +361,10 @@ class RandomWindow(Gtk.Window):
         highest = max(old.max(), (old + change).max()) or 1
         return old, change, (self.areas["probability"].get_allocated_height() - 26) / highest / 1.04
 
+    def _full_pile(self):
+        """The battles of the highest bar before this run or, without any, those that this run has now."""
+        return max(LEAST, self.old.max() or self.shown[:-1].max())
+
     def _animate(self, _widget, _clock):
         now = time.monotonic()
         spent = now - self.drawn
@@ -311,10 +378,10 @@ class RandomWindow(Gtk.Window):
         self.dots = [dot for dot in self.dots if now - dot[2] < FALL]
         # The pile grows; when it is about to leave the chart, the scale changes
         if self.old.any():
-            height = (self.old + self.shown[:-1]).max() / self.old.max()
+            height = (self.old + self.shown[:-1]).max() / self._full_pile()
             wanted = max(1.25, 1.25 ** math.ceil(math.log(height, 1.25) + 0.7))
             moving = moving or abs(wanted - self.top) > 1e-3
-            self.top += (wanted - self.top) * near
+            self.top = max(height, self.top + (wanted - self.top) * near)
         largest = np.abs(self._change()).max()
         if largest:
             wanted = 0.42 * self.areas["change"].get_allocated_height() / largest
@@ -425,7 +492,7 @@ class RandomWindow(Gtk.Window):
     def _draw_pile(self, widget, context):
         base, now = widget.get_allocated_height() - 18, time.monotonic()
         _, dark, bright = colours(widget)
-        unit = (base - 8) / max(1, self.old.max() or self.shown[:-1].max()) / self.top
+        unit = (base - 8) / self._full_pile() / self.top
         old, new = self.old * unit, self.shown[:-1] * unit
         self._numbers(widget, context, base, unit, base, lambda number: powers(number, zeros=False))
         context.set_source_rgb(*dark)

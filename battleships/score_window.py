@@ -163,11 +163,15 @@ class ScoresDialog(Gtk.Dialog):
         """The scores of random battles; called again when more of them were played."""
         counts = np.array(self.database.random_scores())
         found, self.random = figures(counts), [share.value for share in shares(counts)]
-        self.random_note.set_markup(
-            f"<small>Without any engine: both sides play at random and you start. {percent(found.won)} won, "
-            f"{found.average:.0f} points on average.\n"
-            f"{powers(found.battles)} battles run. The same for versions 1.x and 2.x.</small>"
-        )
+        text = "Without any engine: both sides play at random and you start. "
+        if found:
+            text += (
+                f"{percent(found.won)} won, {found.average:.0f} points on average.\n"
+                f"{powers(found.battles)} battle{'s' * (found.battles != 1)} run. The same for versions 1.x and 2.x."
+            )
+        else:
+            text += "\nNo battle won yet: run some to compare your scores with chance."
+        self.random_note.set_markup(f"<small>{text}</small>")
         self.chart.queue_draw()
 
     def _show_mine(self, points):
@@ -196,7 +200,7 @@ class ScoresDialog(Gtk.Dialog):
         width, height = widget.get_allocated_width(), widget.get_allocated_height()
         ink = widget.get_style_context().get_color(Gtk.StateFlags.NORMAL)
         games = max(1, sum(number for _, number in self.steps))
-        highest = max(*self.random, *(number / games for _, number in self.steps))
+        highest = max(*self.random, *(number / games for _, number in self.steps)) or 1
         light, dark, _ = colours(widget)
         margin, top, bottom = MARGIN, 38, height - 32
         slot = (width - 2 * margin) / len(self.steps)

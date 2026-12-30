@@ -166,6 +166,11 @@ class Database:
                 rows,
             )
 
+    def reset_random(self):
+        """Forgets all the random battles, even those that came with the game."""
+        with self._open() as base:
+            base.execute("UPDATE random_score SET won = 0, lost = 0")
+
     # ------------------------------------------------------------------ reading
 
     def scores(self, engines="all"):

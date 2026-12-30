@@ -2,6 +2,10 @@
 
 The engine that chooses the shots of the computer has its own history: [docs/ENGINE_HISTORY.md](docs/ENGINE_HISTORY.md).
 
+## Version 2.3.1 — December 2026
+
+- **“Reset statistics”**, in the window of the random battles, erases all of them after a confirmation, even those that came with the game, and the count starts again from 0. Your own battles and your high scores are kept.
+
 ## Version 2.3.0 — December 2026
 
 - **High scores against chance.** On the chart, a dark line across each bar tells how likely this score is when both sides place their ships and fire at random, the player starting. The figures come from 10¹⁴ battles, already played.

@@ -129,6 +129,14 @@ class Stored(unittest.TestCase):
         added = [[new - old for new, old in zip(*columns)] for columns in zip(base.random_scores(), start)]
         self.assertEqual(added, [[2 * number for number in column] for column in (won, lost)])
         self.assertEqual(Database(self.path).random_scores(), base.random_scores())
+        # Once erased they do not come back at the next start, and nothing else is lost
+        base.reset_random()
+        for _ in range(2):
+            self.assertEqual(base.random_scores(), [[0] * len(column) for column in start])
+            self.assertEqual((base.scores(), base.battles(), base.for_export()), rows)
+            base = Database(self.path)
+        base.add_random(won, lost, LOWEST)
+        self.assertEqual(base.random_scores(), [won, lost])
 
 
 def results(wins, battles, engine="2.0", first=PLAYER, player="Ann"):
