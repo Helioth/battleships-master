@@ -227,11 +227,12 @@ class Workers:
             thread.start()
 
     def _work(self, player):
+        self.meeting.wait()
+        # Not sooner: what comes before a pass cannot be stopped, and a busy computer would make it last
         try:
             os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)  # this thread only
         except OSError:
             pass
-        self.meeting.wait()
         while not self.over:
             self.team.play(player)
             self.meeting.wait()
